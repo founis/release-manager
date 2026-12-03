@@ -1,0 +1,654 @@
+// The controller: which screen is shown, what each tap does, timers and sync.
+import { $, $$, esc, today, nowIso, normPhone, waNumber, telHref, money, fmtMoment, dayOf } from './util.js';
+import { state, load, loadDemo, onChange, commit, remove, byId, visible, setCfg, backupJson, importJson } from './store.js';
+import { cloud, configured, pull, connect, connectLink, readConnectCode, signIn, signOut } from './cloud.js';
+import * as M from './model.js';
+import * as V from './views.js';
+import { parseLead } from './parse.js';
+import { icon } from './icons.js';
+import { demoCases } from './demo.js';
+
+const ui = { tab: 'today', leads: 'open', clients: 'process', numbers: 'month', q: '' };
+let sheet = null; // { kind, id, draft }
+
+// ---------- Rendering ----------
+
+const TABS = [
+  ['today', 'היום', 'today'],
+  ['leads', 'פניות', 'inbox'],
+  ['clients', 'לקוחות', 'people'],
+  ['money', 'כסף', 'coin'],
+  ['numbers', 'מספרים', 'chart'],
+];
+
+function viewHtml() {
+  switch (ui.tab) {
+    case 'leads': return V.leadsView(ui.leads);
+    case 'clients': return V.clientsView(ui.clients, ui.q);
+    case 'money': return V.moneyView();
+    case 'numbers': return V.numbersView(ui.numbers);
+    default: return V.todayView();
+  }
+}
+
+function renderView() {
+  const active = document.activeElement;
+  const searching = active && active.dataset && active.dataset.input === 'q';
+  const pos = searching ? active.selectionStart : null;
+  $('#app').innerHTML = viewHtml();
+  $('#app').dataset.view = ui.tab;
+  if (searching) {
+    const s = $('[data-input="q"]');
+    s.focus();
+    s.setSelectionRange(pos, pos);
+  }
+  renderNav();
+}
+
+function renderNav() {
+  const waiting = visible().filter((c) => c.stage === 'new').length;
+  // The name block shows only on a computer, where the tabs become a side column.
+  $('#nav').innerHTML = `<div class="brand"><span class="mark">${icon('unlock', 'sm')}</span><span><b>מנהל השחרורים</b>${
+    state.cfg.demo ? '<small>נתוני הדגמה</small>' : ''
+  }</span></div><div class="nav-in">${TABS.map(
+    ([k, l, ic]) =>
+      `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}" aria-label="${l}"${ui.tab === k ? ' aria-current="page"' : ''}>${
+        k === 'leads' && waiting ? `<span class="dot">${waiting}</span>` : ''
+      }${icon(ic)}<span>${l}</span></button>`
+  ).join('')}</div>`;
+  if (navigator.setAppBadge) {
+    const n = V.urgentCount();
+    (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+  }
+}
+
+function sheetHtml() {
+  const c = sheet.id ? byId(sheet.id) : null;
+  const d = sheet.draft;
+  switch (sheet.kind) {
+    case 'case': return c && !c.deleted ? V.caseSheet(c) : null;
+    case 'new': return V.newLeadSheet(d);
+    case 'win': return V.winSheet(c, d);
+    case 'lose': return V.loseSheet(c);
+    case 'pay': return V.paySheet(c, d);
+    case 'edit': return V.editSheet(c, d);
+    case 'wa': return V.waSheet(c, waTemplates(c));
+    case 'settings': return V.settingsSheet(d);
+  }
+  return null;
+}
+
+function renderSheet() {
+  if (!sheet) return;
+  const html = sheetHtml();
+  if (html === null) return closeSheet();
+  const el = $('#sheet');
+  const top = el.scrollTop;
+  el.innerHTML = html;
+  el.scrollTop = top;
+}
+
+// While typing, only the parts that depend on the typed value change, so the keyboard stays open.
+function liveUpdate() {
+  if (!sheet) return;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = sheetHtml() || '';
+  $$('[data-live]', $('#sheet')).forEach((el) => {
+    const n = tmp.querySelector(`[data-live="${el.dataset.live}"]`);
+    // Unchanged parts stay as they are, so a tap that is landing on them is not lost.
+    if (n && n.outerHTML !== el.outerHTML) el.replaceWith(n);
+  });
+}
+
+function openSheet(kind, id = null, draft = {}) {
+  sheet = { kind, id, draft };
+  renderSheet();
+  $('#sheet').scrollTop = 0;
+  $('#sheet').classList.add('open');
+  $('#sheetBack').classList.add('open');
+  $('#sheet').setAttribute('aria-hidden', 'false');
+}
+
+function closeSheet() {
+  sheet = null;
+  $('#sheet').classList.remove('open');
+  $('#sheetBack').classList.remove('open');
+  $('#sheet').setAttribute('aria-hidden', 'true');
+}
+
+let toastTimer;
+function toast(text, action) {
+  const t = $('#toast');
+  t.innerHTML = `<span>${esc(text)}</span>${action ? `<button>${esc(action.label)}</button>` : ''}`;
+  if (action) t.querySelector('button').onclick = () => {
+    t.classList.remove('show');
+    action.run();
+  };
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), action ? 6000 : 2600);
+}
+
+// ---------- WhatsApp ----------
+
+const PROBLEM_WORDS = {
+  'וואטסאפ נחסם': 'חסימת הוואטסאפ',
+  'וואטסאפ נפרץ': 'הוואטסאפ שנפרץ',
+  'פייסבוק': 'חשבון הפייסבוק',
+  'אינסטגרם': 'חשבון האינסטגרם',
+  'עמוד עסקי': 'העמוד העסקי',
+  'גוגל / ג׳ימייל': 'חשבון הגוגל',
+};
+
+function waTemplates(c) {
+  const n = c.name ? ' ' + c.name.trim().split(/\s+/)[0] : '';
+  const about = PROBLEM_WORDS[c.problem] || 'החשבון שלך';
+  const o = M.owed(c);
+  if (!M.isWon(c)) {
+    return [
+      { label: 'מענה ראשון', text: `היי${n}, ראיתי את הפנייה שלך לגבי ${about}. אפשר לדבר עכשיו כמה דקות?` },
+      { label: 'לא הצלחתי להשיג', text: `היי${n}, ניסיתי להתקשר אליך לגבי ${about}. מתי נוח לך שנדבר?` },
+      { label: 'מעקב אחרי הצעת מחיר', text: `היי${n}, רציתי לבדוק אם נשארו שאלות לגבי ההצעה. אפשר להתחיל כבר היום.` },
+    ];
+  }
+  return [
+    { label: 'עדכון: אני על זה', text: `היי${n}, עדכון קצר: אני מטפל ב${about} ואעדכן אותך ברגע שיש התקדמות.` },
+    { label: 'החשבון שוחרר', text: `היי${n}, החשבון שלך שוחרר בהצלחה!${o > 0 ? ` נשאר להסדיר ${money(o)}.` : ' תודה שבחרת בנו.'}` },
+    { label: 'תזכורת תשלום', text: `היי${n}, תזכורת לגבי התשלום על ${about}${o > 0 ? `: ${money(o)}` : ''}. תודה!` },
+  ];
+}
+
+// The first WhatsApp or call to a new lead counts as contact, so the timer stops by itself.
+function touch(c) {
+  if (c.stage !== 'new') {
+    if (!c.first_contact_at) {
+      c.first_contact_at = nowIso();
+      commit(c);
+    }
+    return;
+  }
+  const before = JSON.parse(JSON.stringify(c));
+  M.markContacted(c);
+  commit(c);
+  toast('סימנתי שיצרת קשר', { label: 'ביטול', run: () => commit(Object.assign(c, before)) });
+}
+
+// ---------- Taps ----------
+
+function followupTime(k) {
+  const d = new Date();
+  if (k === '1h') return new Date(Date.now() + 3600000).toISOString();
+  if (k === 'eve') {
+    d.setHours(19, 0, 0, 0);
+    if (d.getTime() <= Date.now()) return new Date(Date.now() + 3600000).toISOString();
+    return d.toISOString();
+  }
+  if (k === 'tmr') d.setDate(d.getDate() + 1);
+  if (k === '3d') d.setDate(d.getDate() + 3);
+  d.setHours(9, 0, 0, 0);
+  return d.toISOString();
+}
+
+const toLocalInput = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+};
+
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+function csv() {
+  const cols = ['שם', 'טלפון', 'שלב', 'מקור', 'פנה דרך', 'בעיה', 'פנה ב', 'נסגר ב', 'מחיר', 'שולם', 'חייב', 'נחסם', 'צפי שחרור', 'שוחרר', 'סיבה שלא נסגר', 'הערות'];
+  const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const rows = visible().map((c) =>
+    [c.name, c.phone, M.STAGES[c.stage], c.source, c.channel, c.problem, dayOf(c.entered_at), dayOf(c.closed_at), c.amount || '', M.paid(c) || '', M.owed(c) || '', c.blocked_on, c.release, c.released_on, c.lost_reason, c.notes]
+      .map(q)
+      .join(',')
+  );
+  return '﻿' + [cols.map(q).join(','), ...rows].join('\r\n');
+}
+
+function dupOf(phone) {
+  const p = normPhone(phone);
+  if (p.length < 9) return null;
+  return visible().find((c) => normPhone(c.phone) === p) || null;
+}
+
+function applyParsed(found) {
+  const d = sheet.draft;
+  const got = [];
+  if (found.phone) {
+    d.phone = found.phone;
+    got.push('מספר');
+  }
+  if (found.name && !d.name) {
+    d.name = found.name;
+    got.push('שם');
+  }
+  if (found.problem && !d.problem) {
+    d.problem = found.problem;
+    got.push('סוג בעיה');
+  }
+  if (found.message) d.message = found.message;
+  if (!d.channel) d.channel = 'וואטסאפ';
+  const dup = dupOf(d.phone);
+  d.dup = dup ? dup.name || dup.phone : '';
+  d.dupId = dup ? dup.id : '';
+  d.found = got.length ? 'מילאתי: ' + got.join(', ') + '. בדוק ושמור.' : 'לא מצאתי מספר בטקסט. אפשר להקליד אותו.';
+  renderSheet();
+}
+
+const actions = {
+  tab(el) {
+    ui.tab = el.dataset.tab;
+    ui.q = '';
+    renderView();
+    window.scrollTo(0, 0);
+  },
+  filter(el) {
+    ui[el.dataset.k] = el.dataset.v;
+    renderView();
+  },
+  open(el) {
+    openSheet('case', el.dataset.id);
+  },
+  close: () => closeSheet(),
+  settings: () => openSheet('settings', null, { email: state.cfg.session?.email || '' }),
+  newLead: () => openSheet('new', null, { state: 'פנייה חדשה, עוד לא דיברנו' }),
+
+  wa(el) {
+    openSheet('wa', el.dataset.id);
+  },
+  sendWa(el) {
+    const c = byId(el.dataset.id);
+    const t = waTemplates(c)[+el.dataset.i];
+    const num = waNumber(c.phone);
+    if (!num) return toast('אין מספר טלפון');
+    window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(t.text), '_blank');
+    openSheet('case', c.id);
+    touch(c);
+  },
+  call(el) {
+    const c = byId(el.dataset.id);
+    if (!c.phone) return toast('אין מספר טלפון');
+    touch(c);
+    location.href = telHref(c.phone);
+  },
+
+  stage(el) {
+    const c = byId(el.dataset.id);
+    if (c.stage === el.dataset.v) return;
+    M.setStage(c, el.dataset.v);
+    commit(c);
+  },
+  win(el) {
+    const c = byId(el.dataset.id);
+    openSheet('win', c.id, { amount: c.amount || state.cfg.prices[c.problem] || '', paidNow: '0', blocked_on: today(), days: state.cfg.blockDays });
+  },
+  saveWin(el) {
+    const c = byId(el.dataset.id);
+    const d = sheet.draft;
+    if (!(+d.amount > 0)) return;
+    M.setStage(c, 'won', { amount: +d.amount, blocked_on: d.blocked_on || null, release: M.releaseFrom(d.blocked_on, d.days) });
+    if (+d.paidNow > 0) M.addPayment(c, +d.paidNow, today(), 'בסגירה');
+    commit(c);
+    openSheet('case', c.id);
+    toast('העסקה נסגרה');
+  },
+  lose(el) {
+    openSheet('lose', el.dataset.id);
+  },
+  saveLose(el) {
+    const c = byId(el.dataset.id);
+    M.setStage(c, 'lost', { lost_reason: el.dataset.v });
+    commit(c);
+    openSheet('case', c.id);
+  },
+  followup(el) {
+    const c = byId(el.dataset.id);
+    if (el.dataset.v === 'none') {
+      c.followup_at = null;
+      M.addLog(c, 'בוטלה התזכורת');
+    } else {
+      c.followup_at = followupTime(el.dataset.v);
+      M.addLog(c, 'תזכורת לחזור: ' + fmtMoment(c.followup_at));
+    }
+    commit(c);
+    toast(c.followup_at ? 'אזכיר לך ' + fmtMoment(c.followup_at) : 'התזכורת בוטלה');
+  },
+  pay(el) {
+    const c = byId(el.dataset.id);
+    if (+c.amount > 0) openSheet('pay', c.id, { amount: M.owed(c) || '', day: today(), note: '' });
+    else openSheet('pay', c.id, { needPrice: true, price: state.cfg.prices[c.problem] || '', amount: '', day: today(), note: '' });
+  },
+  savePay(el) {
+    const c = byId(el.dataset.id);
+    const d = sheet.draft;
+    if (d.needPrice) {
+      if (!(+d.price > 0)) return;
+      c.amount = +d.price;
+      M.addLog(c, 'נרשם מחיר: ' + money(c.amount));
+    } else if (!(+d.amount > 0)) return;
+    if (+d.amount > 0) M.addPayment(c, +d.amount, d.day || today(), d.note || '');
+    commit(c);
+    openSheet('case', c.id);
+    toast(M.owed(c) > 0 ? 'נשמר. נשאר לשלם ' + money(M.owed(c)) : 'נשמר. שולם במלואו');
+  },
+  unpay(el) {
+    const c = byId(el.dataset.id);
+    const p = c.payments.find((x) => x.id === el.dataset.p);
+    if (!p || !confirm('למחוק את התשלום של ' + money(p.amount) + '?')) return;
+    c.payments = c.payments.filter((x) => x.id !== p.id);
+    M.addLog(c, 'נמחק תשלום של ' + money(p.amount));
+    commit(c);
+  },
+  released(el) {
+    const c = byId(el.dataset.id);
+    M.markReleased(c);
+    commit(c);
+    toast('סומן שוחרר', { label: 'הודעה ללקוח', run: () => openSheet('wa', c.id) });
+  },
+  edit(el) {
+    const c = byId(el.dataset.id);
+    openSheet('edit', c.id, {
+      name: c.name, phone: c.phone, problem: c.problem, source: c.source, channel: c.channel, amount: c.amount || '',
+      blocked_on: c.blocked_on, release: c.release, released_on: c.released_on, entered_local: toLocalInput(c.entered_at),
+    });
+  },
+  saveEdit(el) {
+    const c = byId(el.dataset.id);
+    const d = sheet.draft;
+    const blockedChanged = (d.blocked_on || null) !== (c.blocked_on || null);
+    Object.assign(c, {
+      name: (d.name || '').trim(), phone: normPhone(d.phone), problem: d.problem || '', source: d.source || '', channel: d.channel || '',
+      amount: +d.amount || 0,
+    });
+    if (M.isWon(c)) {
+      const releaseTouched = (d.release || null) !== (c.release || null);
+      c.blocked_on = d.blocked_on || null;
+      if (releaseTouched) c.release = d.release || null;
+      else if (blockedChanged && c.blocked_on) c.release = M.releaseFrom(c.blocked_on, state.cfg.blockDays);
+      c.released_on = d.released_on || null;
+    }
+    if (d.entered_local) c.entered_at = new Date(d.entered_local).toISOString();
+    M.addLog(c, 'הפרטים עודכנו');
+    commit(c);
+    openSheet('case', c.id);
+  },
+  delete(el) {
+    const c = byId(el.dataset.id);
+    if (!confirm('למחוק את ' + (c.name || c.phone || 'הרשומה') + '?')) return;
+    remove(c);
+    closeSheet();
+    toast('נמחק', { label: 'ביטול', run: () => { c.deleted = false; commit(c); } });
+  },
+
+  pick(el) {
+    const d = sheet.draft;
+    const g = el.dataset.g;
+    d[g] = d[g] === el.dataset.v && g !== 'state' && g !== 'paidNow' ? '' : el.dataset.v;
+    renderSheet();
+  },
+  async paste() {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) return toast('הלוח ריק. העתק קודם את המספר או ההודעה בוואטסאפ.');
+      applyParsed(parseLead(text));
+    } catch {
+      toast('לא הצלחתי לקרוא מהלוח. הדבק ישירות בשדה הטלפון.');
+      $('#f_phone')?.focus();
+    }
+  },
+  saveLead() {
+    const d = sheet.draft;
+    if (!d.phone && !d.name) return;
+    const c = M.newCase({
+      name: (d.name || '').trim(), phone: normPhone(d.phone), channel: d.channel || '', source: d.source || '', problem: d.problem || '',
+      notes: d.message ? 'ההודעה הראשונה: ' + d.message.trim() : '',
+    });
+    if (d.state === 'כבר דיברנו' || d.state === 'כבר סגרנו') M.markContacted(c);
+    commit(c);
+    if (d.state === 'כבר סגרנו') {
+      openSheet('win', c.id, { amount: state.cfg.prices[c.problem] || '', paidNow: '0', blocked_on: today(), days: state.cfg.blockDays });
+    } else {
+      closeSheet();
+      toast('הפנייה נשמרה', { label: 'לפתוח', run: () => openSheet('case', c.id) });
+    }
+  },
+
+  async syncNow() {
+    toast((await pull()) ? 'מסונכרן' : 'הסנכרון נכשל: ' + (cloud.error || 'אין חיבור'));
+    renderSheet();
+  },
+  async copyConnect() {
+    try {
+      await navigator.clipboard.writeText(connectLink());
+      toast('הקישור הועתק. פתח אותו בטלפון כדי לחבר אותו.');
+    } catch {
+      prompt('העתק את הקישור הזה ופתח אותו בטלפון:', connectLink());
+    }
+  },
+  async connect() {
+    try {
+      const { url, key } = readConnectCode(sheet.draft.code || '');
+      const ok = await connect(url, key);
+      toast(ok ? 'מחובר לענן' : cloud.status === 'login' ? 'מחובר לענן. עכשיו צריך להיכנס עם סיסמה' : 'החיבור נכשל: ' + (cloud.error || ''));
+    } catch {
+      toast('קוד החיבור לא תקין');
+    }
+    renderSheet();
+  },
+  async signIn() {
+    const d = sheet.draft;
+    if (!d.email || !d.password) return toast('צריך אימייל וסיסמה');
+    try {
+      await signIn(d.email.trim(), d.password);
+      d.password = '';
+      toast('נכנסת');
+    } catch (e) {
+      toast('הכניסה נכשלה: ' + e.message);
+    }
+    renderSheet();
+  },
+  signOut() {
+    signOut();
+    renderSheet();
+  },
+  setPin() {
+    const p = prompt('קוד חדש של 4 ספרות:');
+    if (p === null) return;
+    if (!/^\d{4}$/.test(p)) return toast('הקוד צריך להיות 4 ספרות');
+    setCfg({ pin: p });
+    toast('הקוד נשמר');
+    renderSheet();
+  },
+  clearPin() {
+    setCfg({ pin: null });
+    toast('הקוד בוטל');
+    renderSheet();
+  },
+  backup() {
+    download('גיבוי-מנהל-השחרורים-' + today() + '.json', backupJson(), 'application/json');
+  },
+  restore() {
+    $('#restoreFile').click();
+  },
+  csv() {
+    download('לקוחות-ופניות-' + today() + '.csv', csv(), 'text/csv;charset=utf-8');
+  },
+};
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const fn = actions[el.dataset.act];
+  if (fn) {
+    e.preventDefault();
+    fn(el);
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[role="button"][data-act]')) {
+    e.preventDefault();
+    e.target.click();
+  }
+  if (e.key === 'Escape' && sheet) closeSheet();
+});
+
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.dataset.input === 'q') {
+    ui.q = t.value;
+    renderView();
+    return;
+  }
+  if (sheet && t.dataset.draft) {
+    sheet.draft[t.dataset.draft] = t.value;
+    if (sheet.kind === 'new' && t.dataset.draft === 'phone') {
+      const dup = dupOf(t.value);
+      sheet.draft.dup = dup ? dup.name || dup.phone : '';
+      sheet.draft.dupId = dup ? dup.id : '';
+    }
+    liveUpdate();
+  }
+});
+
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset.note) {
+    const c = byId(t.dataset.note);
+    if (c && c.notes !== t.value) {
+      c.notes = t.value;
+      commit(c, { silent: true });
+      toast('ההערה נשמרה');
+    }
+  } else if (t.dataset.cfg) {
+    const v = +t.value;
+    if (v > 0) setCfg({ [t.dataset.cfg]: v });
+    renderView();
+  } else if (t.dataset.price !== undefined && t.dataset.price) {
+    setCfg({ prices: { ...state.cfg.prices, [t.dataset.price]: +t.value || 0 } });
+  } else if (sheet && t.dataset.draft) {
+    sheet.draft[t.dataset.draft] = t.value;
+    liveUpdate();
+  } else if (t.id === 'restoreFile' && t.files[0]) {
+    t.files[0].text().then((text) => {
+      try {
+        toast('שוחזרו ' + importJson(text) + ' רשומות');
+      } catch {
+        toast('הקובץ הזה לא גיבוי של האפליקציה');
+      }
+      t.value = '';
+    });
+  }
+});
+
+// Pasting a whole WhatsApp message into the phone field reads it like the paste button.
+document.addEventListener('paste', (e) => {
+  const t = e.target;
+  if (!sheet || sheet.kind !== 'new' || t.dataset.draft !== 'phone') return;
+  const text = e.clipboardData?.getData('text') || '';
+  if (/[^\d\s\-+()]/.test(text)) {
+    e.preventDefault();
+    applyParsed(parseLead(text));
+  }
+});
+
+$('#sheetBack').addEventListener('click', closeSheet);
+
+// ---------- PIN lock ----------
+
+function lockScreen() {
+  if (!state.cfg.pin || state.cfg.demo) return;
+  let typed = '';
+  const el = document.createElement('div');
+  el.className = 'lock';
+  const draw = () => {
+    el.innerHTML = `<div class="lock-in"><h2>הקלד קוד</h2><div class="pins">${[0, 1, 2, 3].map((i) => `<i class="${i < typed.length ? 'f' : ''}"></i>`).join('')}</div>
+      <div class="keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, '⌫'].map((k) => (k === '' ? '<span></span>' : `<button data-k="${k}">${k}</button>`)).join('')}</div></div>`;
+  };
+  el.addEventListener('click', (e) => {
+    const k = e.target.closest('[data-k]')?.dataset.k;
+    if (k === undefined) return;
+    e.stopPropagation();
+    typed = k === '⌫' ? typed.slice(0, -1) : (typed + k).slice(0, 4);
+    if (typed.length === 4) {
+      if (typed === state.cfg.pin) return el.remove();
+      typed = '';
+      navigator.vibrate?.(80);
+    }
+    draw();
+  });
+  draw();
+  document.body.appendChild(el);
+}
+
+// ---------- Start ----------
+
+const demo = new URLSearchParams(location.search).has('demo');
+if (demo) loadDemo(demoCases());
+else load();
+
+// Redraw the open case after any change, except while a field in it is being typed in.
+const typingInSheet = () => {
+  const a = document.activeElement;
+  return !!a && $('#sheet').contains(a) && a.matches('input, textarea, select');
+};
+onChange(() => {
+  renderView();
+  if (sheet && sheet.kind === 'case' && !typingInSheet()) renderSheet();
+  else if (sheet && sheet.kind === 'settings') liveUpdate();
+});
+
+$('#fab').innerHTML = icon('plus') + '<span>פנייה חדשה</span>';
+renderView();
+lockScreen();
+
+if (!demo && location.hash.includes('connect=')) {
+  try {
+    const { url, key } = readConnectCode(location.hash);
+    history.replaceState(null, '', location.pathname);
+    connect(url, key).then((ok) =>
+      toast(ok ? 'הטלפון מחובר לענן' : cloud.status === 'login' ? 'מחובר לענן. עכשיו צריך להיכנס עם סיסמה בהגדרות' : 'החיבור נכשל')
+    );
+  } catch {
+    toast('קישור החיבור לא תקין');
+  }
+} else if (configured()) pull();
+
+if (state.cfg.migratedFrom && !state.cfg.migratedShown && !demo) {
+  setCfg({ migratedShown: true });
+  if (state.cfg.migratedFrom.count) toast('הועברו ' + state.cfg.migratedFrom.count + ' לקוחות מהגרסה הקודמת');
+}
+
+// Live timers and periodic sync.
+setInterval(() => {
+  if (document.hidden) return;
+  if (!(document.activeElement && document.activeElement.dataset && document.activeElement.dataset.input === 'q')) renderView();
+  $$('#sheet [data-since]').forEach((el) => {
+    const c = byId(sheet?.id);
+    if (c) el.outerHTML = V.timerChip(c);
+  });
+}, 30000);
+setInterval(() => {
+  if (!document.hidden && configured() && !(sheet && $('#sheet').contains(document.activeElement))) pull();
+}, 60000);
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    hiddenAt = Date.now();
+    return;
+  }
+  if (state.cfg.pin && hiddenAt && Date.now() - hiddenAt > 120000 && !$('.lock')) lockScreen();
+  renderView();
+  if (configured()) pull();
+});
+
+if ('serviceWorker' in navigator && !demo && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');

@@ -1,0 +1,190 @@
+// The business model: one record ("case") per person who contacted the business,
+// from the first message until the account is released and fully paid.
+import { today, daysBetween, daysUntil, dayOf, minutesSince, addDays, nowIso, uid } from './util.js';
+
+export const STAGES = { new: 'חדשה', talking: 'בשיחה', quoted: 'הצעת מחיר', won: 'נסגר', lost: 'לא נסגר' };
+export const OPEN_STAGES = ['new', 'talking', 'quoted'];
+
+// Source and channel use the same wording as the leads-and-closings Google Sheet.
+// Problem types are finer than the sheet's dropdown and are mapped when filling it.
+export const SOURCES = ['גוגל', 'פייסבוק / אינסטגרם', 'טיקטוק', 'אתר – לא ממומן', 'המלצה', 'לקוח חוזר', 'לא יודע'];
+export const CHANNELS = ['וואטסאפ', 'שיחה', 'טופס באתר', 'אחר'];
+export const PROBLEMS = ['וואטסאפ נחסם', 'וואטסאפ נפרץ', 'פייסבוק', 'אינסטגרם', 'עמוד עסקי', 'גוגל / ג׳ימייל', 'אחר'];
+export const LOST_REASONS = ['יקר לו', 'לא ענה', 'הסתדר לבד', 'הלך למתחרה', 'לא רלוונטי', 'אחר'];
+
+export function newCase(fields = {}) {
+  const at = nowIso();
+  return {
+    id: uid(),
+    name: '',
+    phone: '',
+    stage: 'new',
+    source: '',
+    channel: '',
+    problem: '',
+    entered_at: at,
+    first_contact_at: null,
+    quoted_at: null,
+    closed_at: null,
+    lost_at: null,
+    lost_reason: '',
+    followup_at: null,
+    amount: 0,
+    blocked_on: null,
+    release: null,
+    released_on: null,
+    payments: [],
+    notes: '',
+    log: [{ at, text: 'פנייה נכנסה' }],
+    updated_at: at,
+    ...fields,
+  };
+}
+
+export const paid = (c) => (c.payments || []).reduce((s, p) => s + (+p.amount || 0), 0);
+export const owed = (c) => (c.stage === 'won' ? Math.max(0, (+c.amount || 0) - paid(c)) : 0);
+export const isOpen = (c) => OPEN_STAGES.includes(c.stage);
+export const isWon = (c) => c.stage === 'won';
+export const isReleased = (c) => !!c.released_on;
+export const isDone = (c) => isWon(c) && isReleased(c) && owed(c) === 0;
+export const inProcess = (c) => isWon(c) && !isDone(c);
+
+export function payState(c) {
+  if (!isWon(c)) return null;
+  const p = paid(c);
+  if (p <= 0) return 'none';
+  return owed(c) > 0 ? 'partial' : 'paid';
+}
+
+// What is left becomes due once the account is released. A release that is late is
+// shown as a late release, not as a debt.
+export function owedDueDay(c) {
+  if (owed(c) <= 0) return null;
+  return c.released_on || null;
+}
+export function owedDays(c) {
+  const d = owedDueDay(c);
+  return d ? Math.max(0, daysBetween(d, today())) : 0;
+}
+
+export function releaseFrom(blockedOn, days) {
+  return blockedOn ? addDays(blockedOn, +days || 0) : null;
+}
+
+// Progress of the waiting period between the block and the expected release.
+export function track(c) {
+  if (!isWon(c) || !c.release) return null;
+  const start = c.blocked_on || dayOf(c.closed_at) || today();
+  const total = Math.max(1, daysBetween(start, c.release));
+  const elapsed = Math.max(0, daysBetween(start, c.released_on || today()));
+  return {
+    start,
+    total,
+    elapsed: Math.min(elapsed, total),
+    left: daysUntil(c.release),
+    pct: Math.min(100, Math.round((elapsed / total) * 100)),
+    late: !c.released_on && daysUntil(c.release) < 0,
+    done: !!c.released_on,
+  };
+}
+
+// How urgent an unanswered lead is, by minutes since it came in.
+export function leadHeat(c, alertMin, now = Date.now()) {
+  const m = minutesSince(c.entered_at, now);
+  if (m >= alertMin) return 'late';
+  if (m >= alertMin / 2) return 'warm';
+  return 'fresh';
+}
+
+export const followupDue = (c, now = Date.now()) =>
+  isOpen(c) && c.stage !== 'new' && c.followup_at && new Date(c.followup_at).getTime() <= now;
+
+export function addLog(c, text, at = nowIso()) {
+  c.log = [{ at, text }, ...(c.log || [])].slice(0, 200);
+}
+
+// ---------- Moving a case between stages ----------
+
+export function markContacted(c) {
+  if (!c.first_contact_at) c.first_contact_at = nowIso();
+  if (c.stage === 'new') {
+    c.stage = 'talking';
+    addLog(c, 'יצרת קשר');
+  }
+}
+
+export function setStage(c, stage, extra = {}) {
+  const at = nowIso();
+  if (stage !== 'new' && !c.first_contact_at) c.first_contact_at = at;
+  c.stage = stage;
+  if (stage === 'quoted') {
+    c.quoted_at = at;
+    if (extra.amount) c.amount = +extra.amount;
+    addLog(c, 'נשלחה הצעת מחיר' + (c.amount ? ' של ₪' + c.amount.toLocaleString('he-IL') : ''));
+  } else if (stage === 'won') {
+    c.closed_at = at;
+    c.lost_at = null;
+    c.lost_reason = '';
+    c.followup_at = null;
+    Object.assign(c, extra);
+    addLog(c, 'נסגרה עסקה' + (c.amount ? ' על ₪' + (+c.amount).toLocaleString('he-IL') : ''));
+  } else if (stage === 'lost') {
+    c.lost_at = at;
+    c.lost_reason = extra.lost_reason || '';
+    c.followup_at = null;
+    addLog(c, 'לא נסגר' + (c.lost_reason ? ': ' + c.lost_reason : ''));
+  } else if (stage === 'talking') {
+    addLog(c, 'חזר לשיחה');
+  } else if (stage === 'new') {
+    addLog(c, 'הוחזר לפניות חדשות');
+  }
+}
+
+export function addPayment(c, amount, day = today(), note = '') {
+  c.payments = [...(c.payments || []), { id: uid(), day, amount: +amount, note }];
+  addLog(c, 'התקבל תשלום של ₪' + (+amount).toLocaleString('he-IL') + (note ? ' (' + note + ')' : ''));
+}
+
+export function markReleased(c, day = today()) {
+  c.released_on = day;
+  addLog(c, 'החשבון שוחרר');
+}
+
+// ---------- The previous version of the app (until July 2026) ----------
+
+const OLD_SERVICE = {
+  'וואטסאפ': 'וואטסאפ נחסם',
+  'Google / Gmail': 'גוגל / ג׳ימייל',
+  'פייסבוק': 'פייסבוק',
+  'אינסטגרם': 'אינסטגרם',
+};
+
+export function fromLegacy(o) {
+  const created = o.created || dayOf(o.updated_at) || today();
+  const at = created + 'T09:00:00';
+  const amount = +o.amount || 0;
+  const payments = [];
+  if (o.pay === 'paid' && amount > 0) payments.push({ id: uid(), day: o.paidOn || created, amount, note: '' });
+  else if (o.pay === 'partial' && +o.paidAmount > 0)
+    payments.push({ id: uid(), day: o.paidOn || created, amount: +o.paidAmount, note: '' });
+  const released = o.releasedOn || (o.status === 'done' ? o.release || created : null);
+  return newCase({
+    id: o.id,
+    name: o.name || '',
+    phone: o.phone || '',
+    stage: 'won',
+    source: 'לא יודע',
+    problem: OLD_SERVICE[o.service] || 'אחר',
+    entered_at: at,
+    first_contact_at: at,
+    closed_at: at,
+    amount,
+    release: o.release || null,
+    released_on: released,
+    payments,
+    notes: o.notes || '',
+    log: [{ at, text: 'הועבר מהגרסה הקודמת של האפליקציה' }],
+    updated_at: o.updated_at || at,
+    legacy: true,
+  });
+}
