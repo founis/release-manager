@@ -13,6 +13,13 @@ const daysAgo = (d, h = 10) => {
 let n = 0;
 const fake = () => '05000000' + String(++n).padStart(2, '0');
 
+// Sample products for the demo only. Placeholder prices and wording, not the owner's.
+export const demoProducts = () => [
+  { id: 'demo-wa', name: 'וואטסאפ חסום', problem: 'וואטסאפ נחסם', price: 1500, vat: true, plan: 'split', advance: 500, days: 'כמה שבועות', terms: 'אם החשבון לא משתחרר, הכסף חוזר.', lin: 0 },
+  { id: 'demo-ig', name: 'אינסטגרם / פייסבוק', problem: 'אינסטגרם', price: 1500, vat: true, plan: 'full', advance: 0, days: 'כמה שבועות', terms: '', lin: 0 },
+  { id: 'demo-page', name: 'עמוד עסקי', problem: 'עמוד עסקי', price: 1500, vat: false, plan: 'full', advance: 0, days: '', terms: '', lin: 0 },
+];
+
 export function demoCases() {
   n = 0;
   const L = [];

@@ -11,8 +11,9 @@ import {
   STAGES, SOURCES, CHANNELS, PROBLEMS, LOST_REASONS, paid, owed, isOpen, isWon, inProcess, isDone,
   owedDays, owedDueDay, isDue, track, leadHeat, followupDue, releaseFrom,
 } from './model.js';
+import { products, productOf, productOptions, amounts, firstPay } from './products.js';
 
-export const VERSION = '4.3.4';
+export const VERSION = '4.3.7';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -90,7 +91,8 @@ function collectWhen(c) {
 }
 
 // Every client row says how much is left to collect, out of what, so a debt cannot hide.
-function clientRow(c) {
+// In "תיקים שטופלו" (handled) the row also says whether Lin was paid for the case.
+function clientRow(c, handled) {
   const o = owed(c);
   const p = paid(c);
   const price = +c.amount || 0;
@@ -100,6 +102,8 @@ function clientRow(c) {
   else if (o > 0)
     right = `<div class="big ${due ? 'late-tx' : ''}">${money(o)}</div><div class="small">${p > 0 ? 'שולם ' + money(p) + ' מ־' + money(price) : 'עוד לא שילם'}</div>`;
   else right = isDone(c) ? '<span class="tag green">טופל</span>' : `<span class="tag green">שולם ${money(price)}</span>`;
+  if (handled && +c.lin_cost > 0)
+    right += `<div class="small ${c.lin_paid === true ? '' : 'late-tx'}">${c.lin_paid === true ? 'לין: שולם' : 'לשלם ללין ' + money(c.lin_cost)}</div>`;
   return `<div class="row ${due ? 'late' : ''}" role="button" tabindex="0" data-act="open" data-id="${c.id}">
     ${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="m">${meta(c.problem, collectWhen(c))}</div></div>
     <div class="end">${right}</div>
@@ -312,38 +316,36 @@ export function leadsView(filter, q) {
 // ---------- לקוחות ----------
 
 export function clientsView(filter, q) {
-  const all = visible().filter(isWon);
+  // A client whose account came back and who owes nothing moves to "תיקים שטופלו" (its own
+  // tab), so this list holds only work still open: waiting for release, or money to collect.
+  // "חסר מחיר" still lists handled ones too: without a price nobody knows if they paid in full.
+  const won = visible().filter(isWon);
+  const all = won.filter((c) => !isDone(c));
   const noPrice = (c) => !(+c.amount > 0);
-  // "תיקים שטופלו" = the account came back (released). Whoever still owes money also stays
-  // under "נשאר לגבות", so a debt never hides in the handled list.
-  const handled = (c) => !!c.released_on;
   const counts = {
     process: all.filter((c) => !c.released_on).length,
     owed: all.filter((c) => owed(c) > 0).length,
-    done: all.filter(handled).length,
     all: all.length,
-    noprice: all.filter(noPrice).length,
+    noprice: won.filter(noPrice).length,
   };
   const dueAny = all.some(isDue);
   const filters =
     tally(
       'clients',
-      [['process', 'ממתינים לשחרור', counts.process], ['owed', 'נשאר לגבות', counts.owed, dueAny], ['done', 'תיקים שטופלו', counts.done], ['all', 'כולם', counts.all]],
+      [['process', 'ממתינים לשחרור', counts.process], ['owed', 'נשאר לגבות', counts.owed, dueAny], ['all', 'כולם', counts.all]],
       filter
     ) +
     (counts.noprice || filter === 'noprice'
       ? `<div class="tally-foot"><button class="pill ${filter === 'noprice' ? 'on' : ''} ${counts.noprice ? 'warn' : ''}" data-act="filter" data-k="clients" data-v="noprice" aria-pressed="${filter === 'noprice'}">חסר מחיר<span class="c">${counts.noprice}</span></button></div>`
       : '');
-  let list = all.filter((c) =>
-    filter === 'process' ? !c.released_on : filter === 'owed' ? owed(c) > 0 : filter === 'done' ? handled(c) : filter === 'noprice' ? noPrice(c) : true
+  let list = (filter === 'noprice' ? won : all).filter((c) =>
+    filter === 'process' ? !c.released_on : filter === 'owed' ? owed(c) > 0 : filter === 'noprice' ? noPrice(c) : true
   );
   list.sort((a, b) =>
     filter === 'process'
       ? (a.release || '9').localeCompare(b.release || '9')
       : filter === 'owed'
       ? owedDays(b) - owedDays(a) || owed(b) - owed(a)
-      : filter === 'done'
-      ? (b.released_on || '').localeCompare(a.released_on || '')
       : (b.closed_at || '').localeCompare(a.closed_at || '')
   );
   const rows = list.map((c) => clientRow(c));
@@ -368,15 +370,6 @@ export function clientsView(filter, q) {
     body =
       section('לגבות עכשיו', list.filter(isDue).map((c) => clientRow(c)), '', ['coin', 'red']) +
       section('לגבות בהמשך', list.filter((c) => !isDue(c)).map((c) => clientRow(c)), '', ['calendar', 'blue']);
-  } else if (filter === 'done') {
-    // One section per month the account came back, newest first.
-    const months = [...new Set(list.map((c) => monthKey(c.released_on)))];
-    const stillOwe = list.filter((c) => owed(c) > 0).length;
-    body =
-      `<p class="note">לקוחות שהחשבון שלהם שוחרר.${stillOwe ? ' ' + plural(stillOwe, 'אחד מהם עוד חייב כסף ומופיע', 'מהם עוד חייבים כסף ומופיעים') + ' גם ב"נשאר לגבות".' : ''}</p>` +
-      months
-        .map((m) => section('שוחררו ב' + monthName(m) + (m.slice(0, 4) !== today().slice(0, 4) ? ' ' + m.slice(0, 4) : ''), list.filter((c) => monthKey(c.released_on) === m).map((c) => clientRow(c)), '', ['check', 'green']))
-        .join('');
   }
   const owedSum = all.reduce((s, c) => s + owed(c), 0);
   return (
@@ -385,6 +378,38 @@ export function clientsView(filter, q) {
     (q
       ? searchResults(q)
       : filters + (rows.length ? body : `<div class="sec list empty">${filter === 'noprice' ? 'לכל הלקוחות יש מחיר.' : 'אין כאן לקוחות כרגע.'}</div>`))
+  );
+}
+
+// ---------- תיקים שטופלו ----------
+
+// The account came back and nothing is owed. One section per month of release, newest first.
+export function handledView(q) {
+  const list = visible()
+    .filter(isDone)
+    .sort((a, b) => (b.released_on || '').localeCompare(a.released_on || ''));
+  const months = [...new Set(list.map((c) => monthKey(c.released_on)))];
+  const linOpen = list.filter((c) => +c.lin_cost > 0 && c.lin_paid !== true);
+  const unpriced = list.filter((c) => !(+c.amount > 0)).length;
+  const body = list.length
+    ? `<p class="note">לקוחות שהחשבון שלהם שוחרר ואין להם חוב פתוח. לקוח ששוחרר ועוד חייב נשאר ב"לקוחות" תחת "נשאר לגבות", ועובר לכאן כשהוא משלם הכול.${
+        unpriced ? ' ' + (unpriced === 1 ? 'לאחד מהם חסר מחיר' : 'ל־' + unpriced + ' מהם חסר מחיר') + ', אז לא ידוע אם שילמו הכול.' : ''
+      }</p>` +
+      months
+        .map((m) =>
+          section(
+            'שוחררו ב' + monthName(m) + (m.slice(0, 4) !== today().slice(0, 4) ? ' ' + m.slice(0, 4) : ''),
+            list.filter((c) => monthKey(c.released_on) === m).map((c) => clientRow(c, true)),
+            '',
+            ['check', 'green']
+          )
+        )
+        .join('')
+    : `<div class="sec list empty"><b>עוד אין תיקים שטופלו</b>לקוח עובר לכאן כשהחשבון שלו שוחרר והכול שולם.</div>`;
+  return (
+    header('תיקים שטופלו', plural(list.length, 'תיק אחד', 'תיקים') + (linOpen.length ? ', לשלם ללין ' + money(linOpen.reduce((s, c) => s + +c.lin_cost, 0)) : '')) +
+    searchBox(q) +
+    (q ? searchResults(q) : body)
   );
 }
 
@@ -405,6 +430,13 @@ export function moneyView() {
   const later = owing.filter((c) => !isDue(c)).sort((a, b) => (owedDueDay(a) || a.release || '9').localeCompare(owedDueDay(b) || b.release || '9'));
   const noPrice = won.filter((c) => !(+c.amount > 0)).length;
   const recent = pays.sort((a, b) => b.day.localeCompare(a.day)).slice(0, 12);
+  // His side: Lin's fee per case that he has not paid her yet.
+  const linOpen = won.filter((c) => +c.lin_cost > 0 && c.lin_paid !== true).sort((a, b) => (a.released_on || '9').localeCompare(b.released_on || '9'));
+  const linRows = linOpen.map(
+    (c) => `<div class="row" role="button" tabindex="0" data-act="open" data-id="${c.id}">
+      ${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="m">${meta(c.problem, c.released_on ? 'שוחרר ' + fmtDay(c.released_on) : 'עוד לא שוחרר')}</div></div>
+      <div class="end big">${money(c.lin_cost)}</div></div>`
+  );
 
   // Everything still unpaid, split into "collect now" and "collect later".
   const laterSum = owedAll - dueSum;
@@ -442,7 +474,8 @@ export function moneyView() {
     cols(
       section('לגבות עכשיו', due.map((c) => clientRow(c)), '', ['coin', 'red']) +
         section('לגבות בהמשך', later.map((c) => clientRow(c)), '', ['calendar', 'blue']),
-      section('תשלומים אחרונים', payRows, '', ['check', 'green'])
+      section('תשלומים אחרונים', payRows, '', ['check', 'green']) +
+        section('לשלם ללין' + (linOpen.length ? ' · ' + money(linOpen.reduce((s, c) => s + +c.lin_cost, 0)) : ''), linRows, '', ['coin', 'amber'])
     ) +
     (!owing.length && !recent.length ? `<div class="sec list empty"><b>אין עדיין תשלומים</b>כשלקוח ישלם, התשלום יופיע כאן.</div>` : '')
   );
@@ -631,7 +664,7 @@ export function caseSheet(c) {
   } else if (isOpen(c)) {
     hero = `<div class="hero-line">נכנס <b>${ago(c.entered_at)}</b>${c.first_contact_at ? ', ' + responded(c) : ''}.</div>`;
     if (c.stage === 'quoted' && +c.amount > 0)
-      hero += `<div class="hero-line">הצעת מחיר <b>${money(c.amount)}</b>${c.quoted_at ? ', נשלחה ' + ago(c.quoted_at) : ''}. <button class="link" data-act="quote" data-id="${c.id}">שינוי</button></div>`;
+      hero += `<div class="hero-line">הצעת מחיר <b>${money(c.amount)}</b>${c.product ? ' על ' + esc(c.product.name) : ''}${c.quoted_at ? ', נשלחה ' + ago(c.quoted_at) : ''}. <button class="link" data-act="quote" data-id="${c.id}">שינוי</button></div>`;
   } else if (isWon(c)) {
     const t = track(c);
     const parts = [];
@@ -675,12 +708,15 @@ export function caseSheet(c) {
   const kv = [
     ['טלפון', c.phone ? `<a href="tel:${esc(c.phone)}" dir="ltr">${esc(fmtPhone(c.phone))}</a>` : ''],
     ['בעיה', esc(c.problem)],
+    ['מוצר', c.product ? esc(c.product.name) + (c.product.vat ? (c.vat === true ? ' · עם מע״מ' : c.vat === false ? ' · בלי מע״מ' : '') : '') + planWords(c) : ''],
     ['מקור', esc(c.source)],
     ['פנה דרך', esc(c.channel)],
     [c.stage === 'quoted' ? 'הצעת מחיר' : 'מחיר', !isWon(c) && c.amount ? money(c.amount) : ''],
     ['נחסם', c.blocked_on ? fmtDay(c.blocked_on) : ''],
     ['צפי שחרור', c.release ? fmtDay(c.release) + (c.released_on ? '' : ' (' + relDay(c.release) + ')') : ''],
     ['שוחרר', c.released_on ? fmtDay(c.released_on) : ''],
+    ['עלות מול לין', +c.lin_cost > 0 ? money(c.lin_cost) + (c.lin_paid === true ? ' · שולם ללין' : c.lin_paid === false ? ' · עוד לא שולם ללין' : '') : ''],
+    ['חשבונית של לין', c.lin_invoice ? esc(c.lin_invoice) : ''],
   ]
     .filter(([, v]) => v)
     .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`)
@@ -738,6 +774,39 @@ function sumBox(price, paidTotal, left, warn) {
   }</div>`;
 }
 
+// How the deal is paid, from the product kept on the case: " · מקדמה ₪1,180".
+function planWords(c) {
+  const p = c.product;
+  if (!p || !(+c.amount > 0)) return '';
+  const first = firstPay(p, c.vat === true, +c.amount);
+  return first < +c.amount ? ' · מקדמה ' + money(first) : ' · הכול מראש';
+}
+
+// The product choice in the quote and client forms. A product with VAT asks every time
+// whether this deal is with or without it (it depends on which business issues the receipt).
+function productField(c, d) {
+  const opts = productOptions(c);
+  if (!opts.length) return `<p class="hint">רוצה שהמחיר, המקדמה והתנאים יתמלאו לבד? מגדירים מוצרים בהגדרות, תחת "מוצרים ומחירים".</p>`;
+  const p = productOf(c, d.prod);
+  let vat = '';
+  if (p && p.vat) {
+    vat = `<div class="field"><label>עם מע״מ או בלי?</label>${chipsKV('vat', [['1', 'עם מע״מ: ' + money(amounts(p, true).total)], ['0', 'בלי מע״מ: ' + money(amounts(p, false).total)]], d.vat)}
+      <p class="hint">לפי העסק שמוציא לו את הקבלה.</p></div>`;
+  }
+  return `<div class="field"><label>מוצר</label>${chipsKV('prod', opts, d.prod)}</div>${vat}`;
+}
+
+// Payment plan, time and terms of the chosen product, for the price typed.
+function planBox(c, d, amount) {
+  const p = productOf(c, d.prod);
+  if (!p || !(amount > 0) || (p.vat && !d.vat)) return '<div data-live="plan"></div>';
+  const first = firstPay(p, d.vat === '1', amount);
+  const lines = [first < amount ? `תשלום: <b>${money(first)}</b> בתחילת העבודה, והיתרה <b>${money(amount - first)}</b> בסיום הטיפול.` : 'התשלום מלא בתחילת העבודה.'];
+  if (p.days) lines.push('זמן טיפול: ' + esc(p.days) + '.');
+  if (p.terms) lines.push(esc(p.terms));
+  return `<div class="card" data-live="plan"><p style="margin:0">${lines.join('<br>')}</p></div>`;
+}
+
 export function newLeadSheet(d) {
   return `<div class="grab"></div>
     <div class="sheet-h"><h3>פנייה חדשה</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
@@ -763,12 +832,17 @@ export function winSheet(c, d) {
   const left = Math.max(0, price - before - now);
   const over = price > 0 && before + now > price;
   const release = releaseFrom(d.blocked_on, d.days);
+  const p = productOf(c, d.prod);
+  const needVat = !!(p && p.vat && !d.vat);
+  const first = p && price ? firstPay(p, d.vat === '1', price) : 0;
   const opts = price ? [[String(Math.round(price / 2)), 'חצי: ' + money(price / 2)], [String(price), 'הכל: ' + money(price)]] : [];
-  const canSave = price > 0 && now > 0 && !over;
+  if (first && first < price && !opts.some(([v]) => +v === first)) opts.unshift([String(first), 'מקדמה: ' + money(first)]);
+  const canSave = price > 0 && now > 0 && !over && !needVat;
   return `<div class="grab"></div>
     <div class="sheet-h"><h3>העברה ללקוחות</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
     <div class="sub" style="color:var(--muted)">${who(c)}${c.problem ? ', ' + esc(c.problem) : ''}</div>
     <p class="hint">לקוח הוא מי ששילם. סיכמתם מחיר והוא עוד לא שילם? <button class="link" data-act="quote" data-id="${c.id}">לשמור כהצעת מחיר</button>, והוא יישאר בפניות.</p>
+    ${productField(c, d)}
     <div class="field"><label for="w_amount">מחיר העסקה ₪</label><input id="w_amount" class="input big" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount ?? '')}"></div>
     <div class="field"><label for="w_paid">כמה שילם</label><div data-live="paid">${opts.length ? chipsKV('paidNow', opts, String(d.paidNow ?? '')) : ''}</div>
       <input id="w_paid" class="input" style="margin-top:8px" type="number" inputmode="numeric" data-draft="paidNow" value="${esc(d.paidNow ?? '')}" placeholder="${opts.length ? 'או סכום אחר' : 'הסכום ששילם'}"></div>
@@ -782,19 +856,24 @@ export function winSheet(c, d) {
     </div>
     <p class="hint" data-live="rel">${release ? 'צפי שחרור: <b>' + fmtDay(release, true) + '</b>' : 'בלי יום חסימה אין צפי שחרור. אפשר להוסיף אחר כך.'}</p>
     <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveWin" data-id="${c.id}" ${canSave ? '' : 'disabled'}>${
-      !price ? 'כתוב מחיר' : !now ? 'כתוב כמה שילם' : over ? 'הסכום גדול מהמחיר' : 'העברה ללקוחות'
+      needVat ? 'בחר עם מע״מ או בלי' : !price ? 'כתוב מחיר' : !now ? 'כתוב כמה שילם' : over ? 'הסכום גדול מהמחיר' : 'העברה ללקוחות'
     }</button></div>`;
 }
 
 // A price offered to an inquiry. He stays an inquiry until he pays.
 export function quoteSheet(c, d) {
+  const p = productOf(c, d.prod);
+  const needVat = !!(p && p.vat && !d.vat);
+  const ok = +d.amount > 0 && !needVat;
   return `<div class="grab"></div>
     <div class="sheet-h"><h3>הצעת מחיר</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
     <div class="sub" style="color:var(--muted)">${who(c)}${c.problem ? ', ' + esc(c.problem) : ''}</div>
+    ${productField(c, d)}
     <div class="field"><label for="q_amount">המחיר שהצעת ₪</label><input id="q_amount" class="input big" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount ?? '')}"></div>
+    ${planBox(c, d, +d.amount || 0)}
     <div class="field"><label>מתי להזכיר לך לחזור אליו</label>${chipsKV('fu', [['tmr', 'מחר בבוקר'], ['3d', 'בעוד 3 ימים'], ['none', 'בלי תזכורת']], d.fu)}</div>
-    <p class="hint">הוא נשאר בפניות עם המחיר הזה. כשהוא משלם, לוחצים "שילם: העברה ללקוחות" והמחיר כבר ממולא.</p>
-    <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveQuote" data-id="${c.id}" ${+d.amount > 0 ? '' : 'disabled'}>שמירת הצעת המחיר</button></div>`;
+    <p class="hint">הוא נשאר בפניות עם המחיר הזה. אחרי השמירה אפשר לשלוח לו את ההצעה בוואטסאפ. כשהוא משלם, לוחצים "שילם: העברה ללקוחות" והמחיר והמקדמה כבר ממולאים.</p>
+    <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveQuote" data-id="${c.id}" ${ok ? '' : 'disabled'}>${needVat ? 'בחר עם מע״מ או בלי' : 'שמירת הצעת המחיר'}</button></div>`;
 }
 
 export function loseSheet(c) {
@@ -856,7 +935,12 @@ export function editSheet(c, d) {
       <div class="field"><label for="e_released">שוחרר בפועל</label><input id="e_released" class="input" type="date" data-draft="released_on" value="${esc(d.released_on || '')}"></div>
       <div class="field"><label for="e_collect">לגבות את היתרה ב</label><input id="e_collect" class="input" type="date" data-draft="collect_on" value="${esc(d.collect_on || '')}"></div>
     </div>
-    <p class="hint">בלי יום לגבייה, היתרה נגבית בשחרור.</p>` : ''}
+    <p class="hint">בלי יום לגבייה, היתרה נגבית בשחרור.</p>
+    <div class="two">
+      <div class="field"><label for="e_lin">עלות מול לין ₪</label><input id="e_lin" class="input" type="number" inputmode="numeric" data-draft="lin_cost" value="${esc(d.lin_cost || '')}"></div>
+      <div class="field"><label for="e_lininv">מספר החשבונית של לין</label><input id="e_lininv" class="input" dir="ltr" data-draft="lin_invoice" value="${esc(d.lin_invoice || '')}"></div>
+    </div>
+    <div class="field"><label>שילמת ללין?</label>${chips('lin_paid', ['שולם ללין', 'עוד לא שולם'], d.lin_paid)}</div>` : ''}
     <div class="field"><label for="e_entered">מתי פנה</label><input id="e_entered" class="input" type="datetime-local" data-draft="entered_local" value="${esc(d.entered_local || '')}"></div>
     <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveEdit" data-id="${c.id}" ${low ? 'disabled' : ''}>שמירת השינויים</button></div>`;
 }
@@ -865,7 +949,7 @@ export function waSheet(c, templates) {
   return `<div class="grab"></div>
     <div class="sheet-h"><h3>הודעה ל${who(c)}</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
     <div class="list sec" style="margin-top:8px">${templates
-      .map((t, i) => `<button class="row" data-act="sendWa" data-id="${c.id}" data-i="${i}"><div class="main"><div class="t">${esc(t.label)}</div><div class="m" style="white-space:normal">${esc(t.text)}</div></div></button>`)
+      .map((t, i) => `<button class="row" data-act="sendWa" data-id="${c.id}" data-i="${i}"><div class="main"><div class="t">${esc(t.label)}</div><div class="m" style="white-space:pre-line">${esc(t.text)}</div></div></button>`)
       .join('')}</div>`;
 }
 
@@ -896,9 +980,7 @@ export function settingsSheet(d) {
       <div class="field" style="margin-top:0"><label for="s_alert">אחרי כמה דקות בלי מענה פנייה נצבעת באדום</label><input id="s_alert" class="input" type="number" inputmode="numeric" data-cfg="alertMin" value="${state.cfg.alertMin}"></div>
       <div class="field"><label for="s_days">כמה ימים בדרך כלל מהחסימה עד השחרור</label><input id="s_days" class="input" type="number" inputmode="numeric" data-cfg="blockDays" value="${state.cfg.blockDays}"></div>
     </div>
-    <div class="card"><h4>מחיר רגיל לפי בעיה</h4><p class="hint" style="margin-top:0">ממלא את המחיר לבד כשסוגרים עסקה.</p>
-      <div class="two">${PROBLEMS.map((p) => `<div class="field" style="margin-top:8px"><label>${esc(p)}</label><input class="input" type="number" inputmode="numeric" data-price="${esc(p)}" value="${esc(state.cfg.prices[p] || '')}"></div>`).join('')}</div>
-    </div>
+    ${productsCard()}
     <div class="card"><h4>קוד נעילה</h4><p class="hint" style="margin-top:0">${state.cfg.pin ? 'האפליקציה ננעלת בקוד של 4 ספרות.' : 'אין קוד נעילה.'}</p>
       <div class="actions"><button class="btn" data-act="setPin">${state.cfg.pin ? 'החלפת קוד' : 'הגדרת קוד'}</button>${state.cfg.pin ? '<button class="btn" data-act="clearPin">ביטול הקוד</button>' : ''}</div>
     </div>
@@ -908,4 +990,58 @@ export function settingsSheet(d) {
       <input type="file" id="restoreFile" accept=".json,application/json" hidden>
     </div>
     <p class="note" style="text-align:center">מנהל השחרורים, גרסה ${VERSION}${state.cfg.demo ? ', מצב הדגמה (שום דבר לא נשמר)' : ''}</p>`;
+}
+
+// ---------- Products ----------
+
+const priceWords = (p) => money(p.price) + (p.vat ? ' + מע״מ' : '');
+const planName = (p) => (p.plan === 'split' && +p.advance > 0 ? 'מקדמה ' + money(p.advance) + ', היתרה בסיום' : 'הכול מראש');
+
+function productsCard() {
+  const list = products();
+  const rows = list
+    .map((p) => `<button class="row" data-act="product" data-id="${esc(p.id)}"><div class="main"><div class="t">${esc(p.name)}</div><div class="m" style="white-space:normal">${priceWords(p)} · ${planName(p)}${p.days ? ' · ' + esc(p.days) : ''}</div></div>${icon('edit', 'sm')}</button>`)
+    .join('');
+  return `<div class="card"><h4>מוצרים ומחירים</h4><p class="hint" style="margin-top:0">${
+    list.length ? 'בהצעת מחיר בוחרים מוצר, והמחיר, המקדמה, זמן הטיפול והתנאים מתמלאים לבד.' : 'עוד אין מוצרים. מוסיפים כל שירות עם המחיר, המקדמה ותנאי ההחזר שלו, ואז הצעת מחיר נבנית בלחיצה.'
+  } המוצרים שמורים במכשיר הזה בלבד.</p>
+    ${rows ? `<div class="list sec" style="margin-top:8px">${rows}</div>` : ''}
+    <div class="actions"><button class="btn" data-act="product">${icon('plus', 'sm')}הוספת מוצר</button></div></div>`;
+}
+
+// Everything a product needs before it can be saved.
+export function productReady(d) {
+  if (!(d.name || '').trim() || !(+d.price > 0) || !d.pvat || !d.plan) return false;
+  return d.plan !== 'split' || (+d.advance > 0 && +d.advance < +d.price);
+}
+
+export function productSheet(d) {
+  const price = +d.price || 0;
+  const split = d.plan === 'split';
+  const p = { price, vat: d.pvat === '1', plan: d.plan, advance: +d.advance || 0 };
+  let sum = '';
+  if (price > 0 && d.pvat && d.plan) {
+    const w = amounts(p, true);
+    const wo = amounts(p, false);
+    const pay = (a) => (a.first < a.total ? `${money(a.first)} מקדמה, ${money(a.total - a.first)} בסיום` : 'הכול מראש');
+    sum = p.vat
+      ? `עם מע״מ: <b>${money(w.total)}</b> (${pay(w)}).<br>בלי מע״מ: <b>${money(wo.total)}</b> (${pay(wo)}).`
+      : `הלקוח משלם <b>${money(wo.total)}</b> (${pay(wo)}).`;
+  }
+  const missing = !(d.name || '').trim() ? 'כתוב שם למוצר' : !(price > 0) ? 'כתוב מחיר' : !d.pvat ? 'בחר אם המחיר הוא לפני מע״מ' : !d.plan ? 'בחר איך משלמים'
+    : split && !(+d.advance > 0) ? 'כתוב את המקדמה' : split && +d.advance >= price ? 'המקדמה צריכה להיות קטנה מהמחיר' : '';
+  return `<div class="grab"></div>
+    <div class="sheet-h"><h3>${d.id ? 'עריכת מוצר' : 'מוצר חדש'}</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
+    <div class="field"><label for="pr_name">שם המוצר</label><input id="pr_name" class="input" data-draft="name" value="${esc(d.name || '')}" placeholder="למשל: וואטסאפ חסום"></div>
+    <div class="field"><label>לאיזו בעיה הוא מתאים</label>${chips('problem', PROBLEMS, d.problem)}<p class="hint">בפנייה עם הבעיה הזו, המוצר ייבחר לבד בהצעת המחיר. לא חובה.</p></div>
+    <div class="field"><label for="pr_price">מחיר ₪</label><input id="pr_price" class="input big" type="number" inputmode="numeric" data-draft="price" value="${esc(d.price ?? '')}"></div>
+    <div class="field"><label>המחיר הזה</label>${chipsKV('pvat', [['1', 'לפני מע״מ (+ מע״מ)'], ['0', 'סופי, בלי מע״מ']], d.pvat)}</div>
+    <div class="field"><label>איך משלמים</label>${chipsKV('plan', [['split', 'מקדמה, והיתרה בסיום'], ['full', 'הכול מראש']], d.plan)}</div>
+    ${split ? `<div class="field"><label for="pr_adv">מקדמה ₪${d.pvat === '1' ? ' (לפני מע״מ)' : ''}</label><input id="pr_adv" class="input" type="number" inputmode="numeric" data-draft="advance" value="${esc(d.advance ?? '')}"></div>` : ''}
+    <div class="card" data-live="psum">${sum ? `<p style="margin:0">${sum}</p>` : '<p class="hint" style="margin:0">כתוב מחיר ובחר מע״מ ותשלום, ותראה כאן כמה הלקוח משלם.</p>'}</div>
+    <div class="field"><label for="pr_days">זמן טיפול</label><input id="pr_days" class="input" data-draft="days" value="${esc(d.days || '')}" placeholder="למשל: 3–6 שבועות"></div>
+    <div class="field"><label for="pr_terms">מה קורה אם לא מצליחים</label><textarea id="pr_terms" class="input" data-draft="terms" placeholder="למשל: אם החשבון לא משתחרר בזמן הזה, הכסף חוזר במלואו.">${esc(d.terms || '')}</textarea><p class="hint">המשפט הזה נכנס כמו שהוא להודעת הצעת המחיר בוואטסאפ.</p></div>
+    <div class="field"><label for="pr_lin">עלות מול לין ₪ (לא חובה)</label><input id="pr_lin" class="input" type="number" inputmode="numeric" data-draft="lin" value="${esc(d.lin ?? '')}"><p class="hint">אם תמלא, היא תירשם לבד בכל לקוח חדש של המוצר הזה.</p></div>
+    ${d.id ? `<div class="actions"><button class="btn danger ghost" data-act="delProduct">מחיקת המוצר</button></div>` : ''}
+    <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveProduct" ${missing ? 'disabled' : ''}>${missing || 'שמירת המוצר'}</button></div>`;
 }

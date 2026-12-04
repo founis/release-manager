@@ -18,7 +18,8 @@ const DEFAULT_CFG = {
   lastSync: null,
   lastBriefDay: null,
   pin: null,
-  prices: {}, // usual price per problem type
+  prices: {}, // usual price per problem type (older versions; the products list replaces it)
+  products: [], // what he sells: name, price, VAT, advance, time and terms, typed in the settings
   legacyCloudDone: false,
   demo: false,
 };
@@ -41,8 +42,8 @@ function read(key) {
 }
 
 // Demo mode shows sample data and never writes to this device or the cloud.
-export function loadDemo(cases) {
-  state.cfg = { ...DEFAULT_CFG, demo: true };
+export function loadDemo(cases, products = []) {
+  state.cfg = { ...DEFAULT_CFG, demo: true, products };
   state.cases = cases;
 }
 
@@ -113,7 +114,7 @@ export function setCfg(patch) {
 }
 
 export function backupJson() {
-  return JSON.stringify({ app: 'release-manager', version: 4, at: nowIso(), cases: state.cases }, null, 1);
+  return JSON.stringify({ app: 'release-manager', version: 4, at: nowIso(), cases: state.cases, products: state.cfg.products || [] }, null, 1);
 }
 
 // Accepts a backup from this version or from the old one.
@@ -127,6 +128,12 @@ export function importJson(text) {
   // of the one-time copy from the old cloud table too.
   const oldDeleted = data.cfg && Array.isArray(data.cfg.deletedIds) ? data.cfg.deletedIds : [];
   if (oldDeleted.length) setCfg({ legacyDeleted: [...new Set([...(state.cfg.legacyDeleted || []), ...oldDeleted])] });
+  // Products from the backup join the list here; one with the same name here stays as it is.
+  if (Array.isArray(data.products) && data.products.length) {
+    const have = state.cfg.products || [];
+    const extra = data.products.filter((p) => p && p.id && !have.some((h) => h.id === p.id || h.name === p.name));
+    if (extra.length) setCfg({ products: [...have, ...extra] });
+  }
   const cases = incoming.map((x) => (x.stage ? x : fromLegacy(x)));
   const stamp = (c) => Date.parse(c && c.updated_at) || 0;
   let added = 0;

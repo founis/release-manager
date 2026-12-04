@@ -1,10 +1,10 @@
 /* Service worker: the newest version from the network first, the saved copy when offline.
    (The old cache-first worker kept serving stale pages after an update.) */
-const CACHE = 'rm4-10';
+const CACHE = 'rm4-13';
 const SHELL = [
   './', 'index.html', 'manifest.json', 'icon.png', 'css/app.css',
   'js/app.js', 'js/util.js', 'js/model.js', 'js/store.js', 'js/cloud.js', 'js/views.js',
-  'js/icons.js', 'js/parse.js', 'js/demo.js',
+  'js/icons.js', 'js/parse.js', 'js/demo.js', 'js/products.js',
 ];
 
 self.addEventListener('install', (e) => {

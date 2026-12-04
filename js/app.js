@@ -6,7 +6,8 @@ import * as M from './model.js';
 import * as V from './views.js';
 import { parseLead } from './parse.js';
 import { icon } from './icons.js';
-import { demoCases } from './demo.js';
+import { demoCases, demoProducts } from './demo.js';
+import { products, productById, productOf, productFor, amounts, firstPay, snapshot } from './products.js';
 
 const ui = { tab: 'today', leads: 'open', clients: 'process', numbers: 'month', q: '' };
 let sheet = null; // { kind, id, draft }
@@ -17,6 +18,8 @@ const TABS = [
   ['today', 'היום', 'today'],
   ['leads', 'פניות', 'inbox'],
   ['clients', 'לקוחות', 'people'],
+  // Clients whose account came back and who owe nothing move here, out of the working list.
+  ['handled', 'תיקים שטופלו', 'folderCheck', 'טופלו'],
   ['money', 'כסף', 'coin'],
   ['numbers', 'מספרים', 'chart'],
 ];
@@ -25,6 +28,7 @@ function viewHtml() {
   switch (ui.tab) {
     case 'leads': return V.leadsView(ui.leads, ui.q);
     case 'clients': return V.clientsView(ui.clients, ui.q);
+    case 'handled': return V.handledView(ui.q);
     case 'money': return V.moneyView();
     case 'numbers': return V.numbersView(ui.numbers);
     default: return V.todayView();
@@ -52,10 +56,10 @@ function renderNav() {
   $('#nav').innerHTML = `<div class="brand"><span class="mark">${icon('unlock', 'sm')}</span><span><b>מנהל השחרורים</b>${
     state.cfg.demo ? '<small>נתוני הדגמה</small>' : ''
   }</span></div><div class="nav-in">${TABS.map(
-    ([k, l, ic]) =>
+    ([k, l, ic, short]) =>
       `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}" aria-label="${l}"${ui.tab === k ? ' aria-current="page"' : ''}>${
         k === 'leads' && waiting ? `<span class="dot">${waiting}</span>` : ''
-      }${icon(ic)}<span>${l}</span></button>`
+      }${icon(ic)}${short ? `<span class="lf">${l}</span><span class="ls">${short}</span>` : `<span>${l}</span>`}</button>`
   ).join('')}</div>`;
   if (navigator.setAppBadge) {
     const n = V.urgentCount();
@@ -76,6 +80,7 @@ function sheetHtml() {
     case 'edit': return V.editSheet(c, d);
     case 'wa': return V.waSheet(c, waTemplates(c));
     case 'settings': return V.settingsSheet(d);
+    case 'product': return V.productSheet(d);
   }
   return null;
 }
@@ -142,12 +147,33 @@ const PROBLEM_WORDS = {
   'גוגל / ג׳ימייל': 'חשבון הגוגל',
 };
 
+// The quote in words: price, how it is paid, how long it takes and what happens if it fails.
+function quoteText(c, n, about) {
+  const amount = +c.amount || 0;
+  const p = c.product || null;
+  let price = money(amount) + (c.vat === true ? ' כולל מע״מ' : '');
+  if (p && p.vat && c.vat === true) {
+    const a = amounts(p, true);
+    if (a.total === amount) price = `${money(p.price)} + מע״מ (סה״כ ${money(amount)})`;
+  }
+  const lines = [`היי${n}, מסכם את מה שדיברנו לגבי ${about}:`, `המחיר: ${price}.`];
+  if (p) {
+    const first = firstPay(p, c.vat === true, amount);
+    lines.push(first < amount ? `תשלום: ${money(first)} בתחילת העבודה, והיתרה ${money(amount - first)} בסיום הטיפול.` : 'התשלום מלא בתחילת העבודה.');
+    if (p.days) lines.push(`זמן טיפול משוער: ${p.days}.`);
+    if (p.terms) lines.push(p.terms);
+  }
+  lines.push('אפשר להתחיל כבר היום.');
+  return lines.join('\n');
+}
+
 function waTemplates(c) {
   const n = c.name ? ' ' + c.name.trim().split(/\s+/)[0] : '';
-  const about = PROBLEM_WORDS[c.problem] || 'החשבון שלך';
+  const about = PROBLEM_WORDS[c.problem] || (c.product ? c.product.name : 'החשבון שלך');
   const o = M.owed(c);
   if (!M.isWon(c)) {
     return [
+      ...(c.stage === 'quoted' && +c.amount > 0 ? [{ label: 'הצעת המחיר', text: quoteText(c, n, about) }] : []),
       { label: 'מענה ראשון', text: `היי${n}, ראיתי את הפנייה שלך לגבי ${about}. אפשר לדבר עכשיו כמה דקות?` },
       { label: 'לא הצלחתי להשיג', text: `היי${n}, ניסיתי להתקשר אליך לגבי ${about}. מתי נוח לך שנדבר?` },
       { label: 'מעקב אחרי הצעת מחיר', text: `היי${n}, רציתי לבדוק אם נשארו שאלות לגבי ההצעה. אפשר להתחיל כבר היום.` },
@@ -207,10 +233,10 @@ function download(name, text, type) {
 }
 
 function csv() {
-  const cols = ['שם', 'טלפון', 'שלב', 'מקור', 'פנה דרך', 'בעיה', 'פנה ב', 'הפך ללקוח ב', 'מחיר', 'שולם', 'נשאר לגבות', 'לגבות ב', 'נחסם', 'צפי שחרור', 'שוחרר', 'סיבה שלא נסגר', 'הערות'];
+  const cols = ['שם', 'טלפון', 'שלב', 'מקור', 'פנה דרך', 'בעיה', 'פנה ב', 'הפך ללקוח ב', 'מחיר', 'שולם', 'נשאר לגבות', 'לגבות ב', 'נחסם', 'צפי שחרור', 'שוחרר', 'עלות מול לין', 'שולם ללין', 'חשבונית של לין', 'סיבה שלא נסגר', 'הערות'];
   const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const rows = visible().map((c) =>
-    [c.name, c.phone, M.STAGES[c.stage], c.source, c.channel, c.problem, dayOf(c.entered_at), dayOf(c.closed_at), c.amount || '', M.paid(c) || '', M.owed(c) || '', M.owedDueDay(c) || (M.owed(c) ? 'בשחרור' : ''), c.blocked_on, c.release, c.released_on, c.lost_reason, c.notes]
+    [c.name, c.phone, M.STAGES[c.stage], c.source, c.channel, c.problem, dayOf(c.entered_at), dayOf(c.closed_at), c.amount || '', M.paid(c) || '', M.owed(c) || '', M.owedDueDay(c) || (M.owed(c) ? 'בשחרור' : ''), c.blocked_on, c.release, c.released_on, c.lin_cost || '', c.lin_paid === true ? 'כן' : c.lin_paid === false ? 'לא' : '', c.lin_invoice || '', c.lost_reason, c.notes]
       .map(q)
       .join(',')
   );
@@ -245,6 +271,38 @@ function applyParsed(found) {
   d.dupId = dup ? dup.id : '';
   d.found = got.length ? 'מילאתי: ' + got.join(', ') + '. בדוק ושמור.' : 'לא מצאתי מספר בטקסט. אפשר להקליד אותו.';
   renderSheet();
+}
+
+// The product and the VAT choice are kept on the case with a copy of the product.
+function setProduct(c, p, vat) {
+  if (!p) {
+    if (c.product) M.addLog(c, 'הוסר המוצר ' + c.product.name);
+    c.product = null;
+    c.vat = null;
+    return;
+  }
+  const v = p.vat ? vat === '1' : null;
+  if (!c.product || c.product.id !== p.id) M.addLog(c, 'מוצר: ' + p.name + (p.vat ? (v ? ', עם מע״מ' : ', בלי מע״מ') : ''));
+  c.product = snapshot(p);
+  c.vat = v;
+}
+
+// Picking a product, or with/without VAT, fills the price (and in the client form the first payment).
+function priceFromProduct(g) {
+  const d = sheet.draft;
+  const c = byId(sheet.id);
+  if (g === 'prod') d.vat = '';
+  const p = productOf(c, d.prod);
+  if (!p) return;
+  const win = sheet.kind === 'win';
+  if (p.vat && !d.vat) {
+    d.amount = '';
+    if (win) d.paidNow = '';
+    return;
+  }
+  const total = amounts(p, d.vat === '1').total;
+  d.amount = String(total);
+  if (win) d.paidNow = String(firstPay(p, d.vat === '1', total));
 }
 
 const actions = {
@@ -302,8 +360,16 @@ const actions = {
   quote(el) {
     const c = byId(el.dataset.id);
     // From the client form, the price already typed there carries over.
-    const typed = sheet && sheet.kind === 'win' && +sheet.draft.amount > 0 ? sheet.draft.amount : '';
-    openSheet('quote', c.id, { amount: typed || (+c.amount > 0 ? c.amount : state.cfg.prices[c.problem] || ''), fu: 'tmr' });
+    const from = sheet && sheet.kind === 'win' ? sheet.draft : null;
+    const typed = from && +from.amount > 0 ? from.amount : '';
+    // The product: the one already on the quote, the one picked in the client form, or (only when no
+    // price was agreed yet) the one set for this problem, so an agreed price is never replaced.
+    const p = productOf(c, from && from.prod) || (c.product ? productOf(c, c.product.id) : null) || (!typed && !(+c.amount > 0) ? productFor(c.problem) : null);
+    const vat = from && from.prod ? from.vat || '' : c.product ? (c.vat === true ? '1' : c.vat === false ? '0' : '') : '';
+    let amount = typed || (+c.amount > 0 ? c.amount : '');
+    if (!amount && p && !p.vat) amount = amounts(p, false).total;
+    if (!amount && !p) amount = state.cfg.prices[c.problem] || '';
+    openSheet('quote', c.id, { amount, prod: p ? p.id : '', vat, fu: 'tmr' });
   },
   calcRelease(el) {
     const c = byId(el.dataset.id);
@@ -326,8 +392,10 @@ const actions = {
   saveQuote(el) {
     const c = byId(el.dataset.id);
     const d = sheet.draft;
-    if (!(+d.amount > 0)) return;
+    const p = productOf(c, d.prod);
+    if (!(+d.amount > 0) || (p && p.vat && !d.vat)) return;
     M.setStage(c, 'quoted', { amount: +d.amount });
+    setProduct(c, p, d.vat);
     if (d.fu === 'none') c.followup_at = null;
     else if (d.fu) {
       c.followup_at = followupTime(d.fu);
@@ -335,12 +403,20 @@ const actions = {
     }
     commit(c);
     openSheet('case', c.id);
-    toast('הצעת המחיר נשמרה. הוא נשאר בפניות עד שישלם.');
+    toast('הצעת המחיר נשמרה. הוא נשאר בפניות עד שישלם.', c.phone ? { label: 'לשלוח בוואטסאפ', run: () => openSheet('wa', c.id) } : null);
   },
   win(el) {
     const c = byId(el.dataset.id);
+    // The product of the quote, or (only when no price was agreed yet) the one set for this problem.
+    // The first payment is its advance.
+    const p = c.product ? productOf(c, c.product.id) : !(+c.amount > 0) ? productFor(c.problem) : null;
+    const vat = c.product ? (c.vat === true ? '1' : c.vat === false ? '0' : '') : '';
+    let amount = +c.amount > 0 ? +c.amount : '';
+    if (!amount && p && !p.vat) amount = amounts(p, false).total;
+    if (!amount && !p) amount = state.cfg.prices[c.problem] || '';
+    const paidNow = p && +amount > 0 && (!p.vat || vat) ? String(firstPay(p, vat === '1', +amount)) : '';
     openSheet('win', c.id, {
-      amount: +c.amount > 0 ? c.amount : state.cfg.prices[c.problem] || '', paidNow: '', note: '', day: today(), collect: '',
+      amount, prod: p ? p.id : '', vat, paidNow, note: '', day: today(), collect: '',
       blocked_on: today(), days: state.cfg.blockDays,
     });
   },
@@ -348,7 +424,11 @@ const actions = {
     const c = byId(el.dataset.id);
     const d = sheet.draft;
     // A client is someone who paid: price and a first payment are both required.
-    if (!(+d.amount > 0) || !(+d.paidNow > 0) || M.paid(c) + +d.paidNow > +d.amount) return;
+    const p = productOf(c, d.prod);
+    if (!(+d.amount > 0) || !(+d.paidNow > 0) || M.paid(c) + +d.paidNow > +d.amount || (p && p.vat && !d.vat)) return;
+    setProduct(c, p, d.vat);
+    // What this case costs with Lin, when the product says so and nothing was typed for this client.
+    if (p && +p.lin > 0 && !(+c.lin_cost > 0)) c.lin_cost = +p.lin;
     M.makeClient(c, {
       amount: +d.amount, paidNow: +d.paidNow, day: d.day || today(), note: d.note || '',
       blocked_on: d.blocked_on || null, release: M.releaseFrom(d.blocked_on, d.days), collect_on: d.collect || null,
@@ -428,13 +508,14 @@ const actions = {
     const c = byId(el.dataset.id);
     M.markReleased(c);
     commit(c);
-    toast('סומן שוחרר', { label: 'הודעה ללקוח', run: () => openSheet('wa', c.id) });
+    toast(!M.isDone(c) ? 'סומן שוחרר' : +c.amount > 0 ? 'סומן שוחרר, עבר לתיקים שטופלו' : 'סומן שוחרר, עבר לתיקים שטופלו. חסר לו מחיר', { label: 'הודעה ללקוח', run: () => openSheet('wa', c.id) });
   },
   edit(el) {
     const c = byId(el.dataset.id);
     openSheet('edit', c.id, {
       name: c.name, phone: c.phone, problem: c.problem, source: c.source, channel: c.channel, amount: c.amount || '',
       blocked_on: c.blocked_on, release: c.release, released_on: c.released_on, collect_on: c.collect_on || '', entered_local: toLocalInput(c.entered_at),
+      lin_cost: c.lin_cost || '', lin_paid: c.lin_paid === true ? 'שולם ללין' : c.lin_paid === false ? 'עוד לא שולם' : '', lin_invoice: c.lin_invoice || '',
     });
   },
   saveEdit(el) {
@@ -455,6 +536,10 @@ const actions = {
       else M.fillRelease(c, state.cfg.blockDays); // an empty expected release is computed from the block day
       c.released_on = d.released_on || null;
       M.setCollect(c, d.collect_on || null);
+      // What this case costs him with Lin (her fee), whether he paid her, and her invoice number.
+      c.lin_cost = +d.lin_cost || 0;
+      c.lin_paid = d.lin_paid === 'שולם ללין' ? true : d.lin_paid === 'עוד לא שולם' ? false : null;
+      c.lin_invoice = (d.lin_invoice || '').trim();
     }
     if (d.entered_local) c.entered_at = new Date(d.entered_local).toISOString();
     M.addLog(c, 'הפרטים עודכנו');
@@ -472,8 +557,9 @@ const actions = {
   pick(el) {
     const d = sheet.draft;
     const g = el.dataset.g;
-    const single = ['state', 'paidNow', 'collect', 'fu'];
+    const single = ['state', 'paidNow', 'collect', 'fu', 'vat', 'pvat', 'plan'];
     d[g] = d[g] === el.dataset.v && !single.includes(g) ? '' : el.dataset.v;
+    if ((sheet.kind === 'quote' || sheet.kind === 'win') && (g === 'prod' || g === 'vat')) priceFromProduct(g);
     renderSheet();
   },
   async paste() {
@@ -501,6 +587,35 @@ const actions = {
       closeSheet();
       toast('הפנייה נשמרה', { label: 'לפתוח', run: () => openSheet('case', c.id) });
     }
+  },
+
+  product(el) {
+    const p = productById(el.dataset.id);
+    openSheet('product', null, p
+      ? { id: p.id, name: p.name, problem: p.problem || '', price: p.price || '', pvat: p.vat ? '1' : '0', plan: p.plan || '', advance: p.advance || '', days: p.days || '', terms: p.terms || '', lin: p.lin || '' }
+      : { name: '', problem: '', price: '', pvat: '', plan: '', advance: '', days: '', terms: '', lin: '' });
+  },
+  saveProduct() {
+    const d = sheet.draft;
+    if (!V.productReady(d)) return;
+    const p = {
+      id: d.id || 'p' + Date.now().toString(36), name: d.name.trim(), problem: d.problem || '', price: +d.price, vat: d.pvat === '1',
+      plan: d.plan, advance: d.plan === 'split' ? +d.advance : 0, days: (d.days || '').trim(), terms: (d.terms || '').trim(), lin: +d.lin || 0,
+    };
+    const list = products().slice();
+    const i = list.findIndex((x) => x.id === p.id);
+    if (i < 0) list.push(p);
+    else list[i] = p;
+    setCfg({ products: list });
+    openSheet('settings', null, { email: state.cfg.session?.email || '' });
+    toast('המוצר נשמר');
+  },
+  delProduct() {
+    const d = sheet.draft;
+    if (!d.id || !confirm('למחוק את המוצר ' + (d.name || '') + '? לקוחות והצעות שכבר נשמרו איתו לא משתנים.')) return;
+    setCfg({ products: products().filter((x) => x.id !== d.id) });
+    openSheet('settings', null, { email: state.cfg.session?.email || '' });
+    toast('המוצר נמחק');
   },
 
   async syncNow() {
@@ -673,7 +788,7 @@ function lockScreen() {
 // ---------- Start ----------
 
 const demo = new URLSearchParams(location.search).has('demo');
-if (demo) loadDemo(demoCases());
+if (demo) loadDemo(demoCases(), demoProducts());
 else load();
 
 // Redraw the open case after any change, except while a field in it is being typed in.
