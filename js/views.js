@@ -12,7 +12,7 @@ import {
   owedDays, owedDueDay, isDue, track, leadHeat, followupDue, releaseFrom,
 } from './model.js';
 
-export const VERSION = '4.3.3';
+export const VERSION = '4.3.4';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -99,7 +99,7 @@ function clientRow(c) {
   if (!(price > 0)) right = '<span class="tag amber">חסר מחיר</span>';
   else if (o > 0)
     right = `<div class="big ${due ? 'late-tx' : ''}">${money(o)}</div><div class="small">${p > 0 ? 'שולם ' + money(p) + ' מ־' + money(price) : 'עוד לא שילם'}</div>`;
-  else right = isDone(c) ? '<span class="tag green">הושלם</span>' : `<span class="tag green">שולם ${money(price)}</span>`;
+  else right = isDone(c) ? '<span class="tag green">טופל</span>' : `<span class="tag green">שולם ${money(price)}</span>`;
   return `<div class="row ${due ? 'late' : ''}" role="button" tabindex="0" data-act="open" data-id="${c.id}">
     ${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="m">${meta(c.problem, collectWhen(c))}</div></div>
     <div class="end">${right}</div>
@@ -314,10 +314,13 @@ export function leadsView(filter, q) {
 export function clientsView(filter, q) {
   const all = visible().filter(isWon);
   const noPrice = (c) => !(+c.amount > 0);
+  // "תיקים שטופלו" = the account came back (released). Whoever still owes money also stays
+  // under "נשאר לגבות", so a debt never hides in the handled list.
+  const handled = (c) => !!c.released_on;
   const counts = {
     process: all.filter((c) => !c.released_on).length,
     owed: all.filter((c) => owed(c) > 0).length,
-    done: all.filter(isDone).length,
+    done: all.filter(handled).length,
     all: all.length,
     noprice: all.filter(noPrice).length,
   };
@@ -325,20 +328,22 @@ export function clientsView(filter, q) {
   const filters =
     tally(
       'clients',
-      [['process', 'ממתינים לשחרור', counts.process], ['owed', 'נשאר לגבות', counts.owed, dueAny], ['done', 'הושלמו', counts.done], ['all', 'כולם', counts.all]],
+      [['process', 'ממתינים לשחרור', counts.process], ['owed', 'נשאר לגבות', counts.owed, dueAny], ['done', 'תיקים שטופלו', counts.done], ['all', 'כולם', counts.all]],
       filter
     ) +
     (counts.noprice || filter === 'noprice'
       ? `<div class="tally-foot"><button class="pill ${filter === 'noprice' ? 'on' : ''} ${counts.noprice ? 'warn' : ''}" data-act="filter" data-k="clients" data-v="noprice" aria-pressed="${filter === 'noprice'}">חסר מחיר<span class="c">${counts.noprice}</span></button></div>`
       : '');
   let list = all.filter((c) =>
-    filter === 'process' ? !c.released_on : filter === 'owed' ? owed(c) > 0 : filter === 'done' ? isDone(c) : filter === 'noprice' ? noPrice(c) : true
+    filter === 'process' ? !c.released_on : filter === 'owed' ? owed(c) > 0 : filter === 'done' ? handled(c) : filter === 'noprice' ? noPrice(c) : true
   );
   list.sort((a, b) =>
     filter === 'process'
       ? (a.release || '9').localeCompare(b.release || '9')
       : filter === 'owed'
       ? owedDays(b) - owedDays(a) || owed(b) - owed(a)
+      : filter === 'done'
+      ? (b.released_on || '').localeCompare(a.released_on || '')
       : (b.closed_at || '').localeCompare(a.closed_at || '')
   );
   const rows = list.map((c) => clientRow(c));
@@ -363,6 +368,15 @@ export function clientsView(filter, q) {
     body =
       section('לגבות עכשיו', list.filter(isDue).map((c) => clientRow(c)), '', ['coin', 'red']) +
       section('לגבות בהמשך', list.filter((c) => !isDue(c)).map((c) => clientRow(c)), '', ['calendar', 'blue']);
+  } else if (filter === 'done') {
+    // One section per month the account came back, newest first.
+    const months = [...new Set(list.map((c) => monthKey(c.released_on)))];
+    const stillOwe = list.filter((c) => owed(c) > 0).length;
+    body =
+      `<p class="note">לקוחות שהחשבון שלהם שוחרר.${stillOwe ? ' ' + plural(stillOwe, 'אחד מהם עוד חייב כסף ומופיע', 'מהם עוד חייבים כסף ומופיעים') + ' גם ב"נשאר לגבות".' : ''}</p>` +
+      months
+        .map((m) => section('שוחררו ב' + monthName(m) + (m.slice(0, 4) !== today().slice(0, 4) ? ' ' + m.slice(0, 4) : ''), list.filter((c) => monthKey(c.released_on) === m).map((c) => clientRow(c)), '', ['check', 'green']))
+        .join('');
   }
   const owedSum = all.reduce((s, c) => s + owed(c), 0);
   return (
