@@ -1,6 +1,6 @@
 // The controller: which screen is shown, what each tap does, timers and sync.
-import { $, $$, esc, today, nowIso, normPhone, waNumber, telHref, money, fmtMoment, dayOf } from './util.js';
-import { state, load, loadDemo, onChange, commit, remove, byId, visible, setCfg, backupJson, importJson } from './store.js';
+import { $, $$, esc, today, nowIso, normPhone, waNumber, telHref, money, fmtMoment, fmtDay, dayOf, addDays } from './util.js';
+import { state, load, loadDemo, onChange, commit, remove, byId, visible, setCfg, backupJson, importJson, refresh } from './store.js';
 import { cloud, configured, pull, connect, connectLink, readConnectCode, signIn, signOut } from './cloud.js';
 import * as M from './model.js';
 import * as V from './views.js';
@@ -23,7 +23,7 @@ const TABS = [
 
 function viewHtml() {
   switch (ui.tab) {
-    case 'leads': return V.leadsView(ui.leads);
+    case 'leads': return V.leadsView(ui.leads, ui.q);
     case 'clients': return V.clientsView(ui.clients, ui.q);
     case 'money': return V.moneyView();
     case 'numbers': return V.numbersView(ui.numbers);
@@ -37,8 +37,9 @@ function renderView() {
   const pos = searching ? active.selectionStart : null;
   $('#app').innerHTML = viewHtml();
   $('#app').dataset.view = ui.tab;
-  if (searching) {
-    const s = $('[data-input="q"]');
+  // The search field keeps its cursor while typing; a screen without one just ignores it.
+  const s = searching ? $('[data-input="q"]') : null;
+  if (s) {
     s.focus();
     s.setSelectionRange(pos, pos);
   }
@@ -69,6 +70,7 @@ function sheetHtml() {
     case 'case': return c && !c.deleted ? V.caseSheet(c) : null;
     case 'new': return V.newLeadSheet(d);
     case 'win': return V.winSheet(c, d);
+    case 'quote': return V.quoteSheet(c, d);
     case 'lose': return V.loseSheet(c);
     case 'pay': return V.paySheet(c, d);
     case 'edit': return V.editSheet(c, d);
@@ -205,10 +207,10 @@ function download(name, text, type) {
 }
 
 function csv() {
-  const cols = ['שם', 'טלפון', 'שלב', 'מקור', 'פנה דרך', 'בעיה', 'פנה ב', 'נסגר ב', 'מחיר', 'שולם', 'חייב', 'נחסם', 'צפי שחרור', 'שוחרר', 'סיבה שלא נסגר', 'הערות'];
+  const cols = ['שם', 'טלפון', 'שלב', 'מקור', 'פנה דרך', 'בעיה', 'פנה ב', 'הפך ללקוח ב', 'מחיר', 'שולם', 'נשאר לגבות', 'לגבות ב', 'נחסם', 'צפי שחרור', 'שוחרר', 'סיבה שלא נסגר', 'הערות'];
   const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const rows = visible().map((c) =>
-    [c.name, c.phone, M.STAGES[c.stage], c.source, c.channel, c.problem, dayOf(c.entered_at), dayOf(c.closed_at), c.amount || '', M.paid(c) || '', M.owed(c) || '', c.blocked_on, c.release, c.released_on, c.lost_reason, c.notes]
+    [c.name, c.phone, M.STAGES[c.stage], c.source, c.channel, c.problem, dayOf(c.entered_at), dayOf(c.closed_at), c.amount || '', M.paid(c) || '', M.owed(c) || '', M.owedDueDay(c) || (M.owed(c) ? 'בשחרור' : ''), c.blocked_on, c.release, c.released_on, c.lost_reason, c.notes]
       .map(q)
       .join(',')
   );
@@ -256,6 +258,13 @@ const actions = {
     ui[el.dataset.k] = el.dataset.v;
     renderView();
   },
+  goto(el) {
+    ui.tab = el.dataset.tab;
+    ui.q = '';
+    if (el.dataset.k) ui[el.dataset.k] = el.dataset.v;
+    renderView();
+    window.scrollTo(0, 0);
+  },
   open(el) {
     openSheet('case', el.dataset.id);
   },
@@ -284,23 +293,76 @@ const actions = {
 
   stage(el) {
     const c = byId(el.dataset.id);
+    // A quote always comes with its price.
+    if (el.dataset.v === 'quoted') return actions.quote(el);
     if (c.stage === el.dataset.v) return;
     M.setStage(c, el.dataset.v);
     commit(c);
   },
+  quote(el) {
+    const c = byId(el.dataset.id);
+    // From the client form, the price already typed there carries over.
+    const typed = sheet && sheet.kind === 'win' && +sheet.draft.amount > 0 ? sheet.draft.amount : '';
+    openSheet('quote', c.id, { amount: typed || (+c.amount > 0 ? c.amount : state.cfg.prices[c.problem] || ''), fu: 'tmr' });
+  },
+  calcRelease(el) {
+    const c = byId(el.dataset.id);
+    if (!M.fillRelease(c, state.cfg.blockDays)) return;
+    commit(c);
+    toast('צפי השחרור: ' + fmtDay(c.release, true));
+  },
+  calcReleaseAll() {
+    const list = visible().filter((c) => M.isWon(c) && !c.release && !c.released_on && c.blocked_on);
+    if (!list.length) return;
+    const days = state.cfg.blockDays;
+    if (!confirm(`לחשב צפי שחרור ל־${list.length} לקוחות: יום החסימה ועוד ${days} ימים? אפשר לשנות כל אחד אחר כך בעריכה.`)) return;
+    for (const c of list) {
+      M.fillRelease(c, days);
+      commit(c, { silent: true });
+    }
+    refresh();
+    toast('חושב צפי שחרור ל־' + list.length + ' לקוחות');
+  },
+  saveQuote(el) {
+    const c = byId(el.dataset.id);
+    const d = sheet.draft;
+    if (!(+d.amount > 0)) return;
+    M.setStage(c, 'quoted', { amount: +d.amount });
+    if (d.fu === 'none') c.followup_at = null;
+    else if (d.fu) {
+      c.followup_at = followupTime(d.fu);
+      M.addLog(c, 'תזכורת לחזור: ' + fmtMoment(c.followup_at));
+    }
+    commit(c);
+    openSheet('case', c.id);
+    toast('הצעת המחיר נשמרה. הוא נשאר בפניות עד שישלם.');
+  },
   win(el) {
     const c = byId(el.dataset.id);
-    openSheet('win', c.id, { amount: c.amount || state.cfg.prices[c.problem] || '', paidNow: '0', blocked_on: today(), days: state.cfg.blockDays });
+    openSheet('win', c.id, {
+      amount: +c.amount > 0 ? c.amount : state.cfg.prices[c.problem] || '', paidNow: '', note: '', day: today(), collect: '',
+      blocked_on: today(), days: state.cfg.blockDays,
+    });
   },
   saveWin(el) {
     const c = byId(el.dataset.id);
     const d = sheet.draft;
-    if (!(+d.amount > 0)) return;
-    M.setStage(c, 'won', { amount: +d.amount, blocked_on: d.blocked_on || null, release: M.releaseFrom(d.blocked_on, d.days) });
-    if (+d.paidNow > 0) M.addPayment(c, +d.paidNow, today(), 'בסגירה');
+    // A client is someone who paid: price and a first payment are both required.
+    if (!(+d.amount > 0) || !(+d.paidNow > 0) || M.paid(c) + +d.paidNow > +d.amount) return;
+    M.makeClient(c, {
+      amount: +d.amount, paidNow: +d.paidNow, day: d.day || today(), note: d.note || '',
+      blocked_on: d.blocked_on || null, release: M.releaseFrom(d.blocked_on, d.days), collect_on: d.collect || null,
+    });
     commit(c);
     openSheet('case', c.id);
-    toast('העסקה נסגרה');
+    toast(M.owed(c) > 0 ? 'עבר ללקוחות. נשאר לגבות ' + money(M.owed(c)) : 'עבר ללקוחות. שולם במלואו');
+  },
+  unwin(el) {
+    const c = byId(el.dataset.id);
+    if ((c.payments || []).length || !confirm('להחזיר לפניות? הוא יופיע שוב ברשימת הפניות.')) return;
+    M.backToLeads(c);
+    commit(c);
+    toast('הוחזר לפניות');
   },
   lose(el) {
     openSheet('lose', el.dataset.id);
@@ -325,21 +387,34 @@ const actions = {
   },
   pay(el) {
     const c = byId(el.dataset.id);
-    if (+c.amount > 0) openSheet('pay', c.id, { amount: M.owed(c) || '', day: today(), note: '' });
-    else openSheet('pay', c.id, { needPrice: true, price: state.cfg.prices[c.problem] || '', amount: '', day: today(), note: '' });
+    // Without an expected release, "at release" would never remind him: suggest a week instead.
+    const known = c.release || c.released_on;
+    const base = { day: today(), note: '', collect: c.collect_on || (known ? '' : addDays(today(), 7)) };
+    if (el.dataset.when) openSheet('pay', c.id, { ...base, whenOnly: true, amount: '' });
+    else if (+c.amount > 0) openSheet('pay', c.id, { ...base, amount: M.owed(c) || '' });
+    else openSheet('pay', c.id, { ...base, needPrice: true, price: state.cfg.prices[c.problem] || '', amount: '' });
+  },
+  price(el) {
+    const c = byId(el.dataset.id);
+    openSheet('pay', c.id, { needPrice: true, price: c.amount || '', amount: '', day: today(), note: '', collect: c.collect_on || (c.release || c.released_on ? '' : addDays(today(), 7)) });
   },
   savePay(el) {
     const c = byId(el.dataset.id);
     const d = sheet.draft;
-    if (d.needPrice) {
-      if (!(+d.price > 0)) return;
-      c.amount = +d.price;
-      M.addLog(c, 'נרשם מחיר: ' + money(c.amount));
-    } else if (!(+d.amount > 0)) return;
-    if (+d.amount > 0) M.addPayment(c, +d.amount, d.day || today(), d.note || '');
+    const add = d.whenOnly ? 0 : +d.amount || 0;
+    const price = d.needPrice ? +d.price || 0 : +c.amount || 0;
+    if (d.needPrice ? !(price > 0) : !(add > 0) && !d.whenOnly) return;
+    if (M.paid(c) + add > price) return;
+    if (d.needPrice && price !== +c.amount) {
+      const had = +c.amount > 0;
+      c.amount = price;
+      M.addLog(c, (had ? 'המחיר עודכן ל־' : 'נרשם מחיר: ') + money(price));
+    }
+    if (add > 0) M.addPayment(c, add, d.day || today(), d.note || '');
+    M.setCollect(c, d.collect || null);
     commit(c);
     openSheet('case', c.id);
-    toast(M.owed(c) > 0 ? 'נשמר. נשאר לשלם ' + money(M.owed(c)) : 'נשמר. שולם במלואו');
+    toast(M.owed(c) > 0 ? 'נשמר. נשאר לגבות ' + money(M.owed(c)) : 'נשמר. שולם במלואו');
   },
   unpay(el) {
     const c = byId(el.dataset.id);
@@ -359,12 +434,14 @@ const actions = {
     const c = byId(el.dataset.id);
     openSheet('edit', c.id, {
       name: c.name, phone: c.phone, problem: c.problem, source: c.source, channel: c.channel, amount: c.amount || '',
-      blocked_on: c.blocked_on, release: c.release, released_on: c.released_on, entered_local: toLocalInput(c.entered_at),
+      blocked_on: c.blocked_on, release: c.release, released_on: c.released_on, collect_on: c.collect_on || '', entered_local: toLocalInput(c.entered_at),
     });
   },
   saveEdit(el) {
     const c = byId(el.dataset.id);
     const d = sheet.draft;
+    // The price of a client can never be lower than what he already paid.
+    if (M.isWon(c) && +d.amount > 0 && +d.amount < M.paid(c)) return;
     const blockedChanged = (d.blocked_on || null) !== (c.blocked_on || null);
     Object.assign(c, {
       name: (d.name || '').trim(), phone: normPhone(d.phone), problem: d.problem || '', source: d.source || '', channel: d.channel || '',
@@ -375,7 +452,9 @@ const actions = {
       c.blocked_on = d.blocked_on || null;
       if (releaseTouched) c.release = d.release || null;
       else if (blockedChanged && c.blocked_on) c.release = M.releaseFrom(c.blocked_on, state.cfg.blockDays);
+      else M.fillRelease(c, state.cfg.blockDays); // an empty expected release is computed from the block day
       c.released_on = d.released_on || null;
+      M.setCollect(c, d.collect_on || null);
     }
     if (d.entered_local) c.entered_at = new Date(d.entered_local).toISOString();
     M.addLog(c, 'הפרטים עודכנו');
@@ -393,7 +472,8 @@ const actions = {
   pick(el) {
     const d = sheet.draft;
     const g = el.dataset.g;
-    d[g] = d[g] === el.dataset.v && g !== 'state' && g !== 'paidNow' ? '' : el.dataset.v;
+    const single = ['state', 'paidNow', 'collect', 'fu'];
+    d[g] = d[g] === el.dataset.v && !single.includes(g) ? '' : el.dataset.v;
     renderSheet();
   },
   async paste() {
@@ -413,10 +493,10 @@ const actions = {
       name: (d.name || '').trim(), phone: normPhone(d.phone), channel: d.channel || '', source: d.source || '', problem: d.problem || '',
       notes: d.message ? 'ההודעה הראשונה: ' + d.message.trim() : '',
     });
-    if (d.state === 'כבר דיברנו' || d.state === 'כבר סגרנו') M.markContacted(c);
+    if (d.state === 'כבר דיברנו' || d.state === 'כבר שילם') M.markContacted(c);
     commit(c);
-    if (d.state === 'כבר סגרנו') {
-      openSheet('win', c.id, { amount: state.cfg.prices[c.problem] || '', paidNow: '0', blocked_on: today(), days: state.cfg.blockDays });
+    if (d.state === 'כבר שילם') {
+      actions.win({ dataset: { id: c.id } });
     } else {
       closeSheet();
       toast('הפנייה נשמרה', { label: 'לפתוח', run: () => openSheet('case', c.id) });

@@ -38,7 +38,9 @@ export function demoCases() {
     add({ stage: 'won', first_contact_at: new Date(Date.parse(f.entered_at) + 14 * 60000).toISOString(), closed_at: new Date(Date.parse(f.entered_at) + 3 * 3600000).toISOString(), ...f }, (c) => {
       for (const [amt, d, note] of pays) addPayment(c, amt, d, note);
     });
-  won({ name: 'גיל ברק', source: 'גוגל', channel: 'וואטסאפ', problem: 'וואטסאפ נחסם', amount: 1200, entered_at: daysAgo(23), blocked_on: addDays(today(), -25), release: addDays(today(), 35) }, [[600, addDays(today(), -23), 'ביט']]);
+  won({ name: 'גיל ברק', source: 'גוגל', channel: 'וואטסאפ', problem: 'וואטסאפ נחסם', amount: 1800, entered_at: daysAgo(23), blocked_on: addDays(today(), -25), release: addDays(today(), 35), collect_on: addDays(today(), -2) }, [[1000, addDays(today(), -23), 'ביט']]);
+  won({ name: 'רונית גולן', source: 'לא יודע', channel: 'וואטסאפ', problem: 'וואטסאפ נחסם', amount: 0, entered_at: daysAgo(12), blocked_on: addDays(today(), -12) });
+  won({ name: 'עומר פרידמן', source: 'גוגל', channel: 'שיחה', problem: 'פייסבוק', amount: 1600, entered_at: daysAgo(4), blocked_on: addDays(today(), -4), release: addDays(today(), 56), collect_on: addDays(today(), 7) }, [[800, addDays(today(), -4), 'העברה']]);
   won({ name: 'הדס נחום', source: 'המלצה', channel: 'שיחה', problem: 'וואטסאפ נחסם', amount: 1400, entered_at: daysAgo(58), blocked_on: addDays(today(), -60), release: today() }, [[500, addDays(today(), -58), 'העברה']]);
   won({ name: 'אבי כהן', source: 'גוגל', channel: 'וואטסאפ', problem: 'וואטסאפ נחסם', amount: 1100, entered_at: daysAgo(63), blocked_on: addDays(today(), -63), release: addDays(today(), -3) });
   won({ name: 'סיגל פרץ', source: 'פייסבוק / אינסטגרם', channel: 'וואטסאפ', problem: 'פייסבוק', amount: 900, entered_at: daysAgo(40), blocked_on: addDays(today(), -38), release: addDays(today(), -6), released_on: addDays(today(), -5) }, [[300, addDays(today(), -40), 'ביט']]);

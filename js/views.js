@@ -9,8 +9,11 @@ import {
 } from './util.js';
 import {
   STAGES, SOURCES, CHANNELS, PROBLEMS, LOST_REASONS, paid, owed, isOpen, isWon, inProcess, isDone,
-  owedDays, owedDueDay, track, leadHeat, followupDue, releaseFrom,
+  owedDays, owedDueDay, isDue, track, leadHeat, followupDue, releaseFrom,
 } from './model.js';
+
+export const VERSION = '4.3.3';
+const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
 const plural = (n, one, many) => (n === 1 ? one : n + ' ' + many);
@@ -54,7 +57,7 @@ export function trackHtml(c) {
   else mid = `<b>יום ${t.elapsed} מתוך ${t.total}</b>`;
   return `<div class="track ${t.late ? 'late' : ''} ${t.done ? 'done' : ''}">
     <div class="rail"><i style="width:${t.done ? 100 : t.pct}%"></i></div>
-    <div class="track-l"><span>${c.blocked_on ? 'נחסם ' : 'נסגר '}${fmtDay(t.start)}</span>${mid}<span>שחרור ${fmtDay(c.release)}</span></div>
+    <div class="track-l"><span>${c.blocked_on ? 'נחסם ' : 'התחלה '}${fmtDay(t.start)}</span>${mid}<span>שחרור ${fmtDay(c.release)}</span></div>
   </div>`;
 }
 
@@ -78,22 +81,48 @@ function leadRow(c) {
   </div>`;
 }
 
-function clientRow(c, { showOwed } = {}) {
+// When the rest of the money is collected, in a few words.
+function collectWhen(c) {
+  if (!(owed(c) > 0)) return '';
+  if (isDue(c)) return owedDays(c) > 0 ? 'לגבות, עברו ' + plural(owedDays(c), 'יום', 'ימים') : 'לגבות היום';
+  if (c.collect_on) return 'לגבות ב־' + fmtDay(c.collect_on);
+  return c.release ? 'לגבות בשחרור' : 'לגבות בשחרור, אין צפי';
+}
+
+// Every client row says how much is left to collect, out of what, so a debt cannot hide.
+function clientRow(c) {
   const o = owed(c);
   const p = paid(c);
-  let right = '';
-  if (showOwed || o > 0) {
-    const d = owedDays(c);
-    right = `<div class="big ${d > 0 ? 'late-tx' : ''}">${money(o)}</div><div class="small">${d > 0 ? 'חייב כבר ' + plural(d, 'יום', 'ימים') : p > 0 ? 'שילם ' + money(p) : c.released_on ? 'עוד לא שילם' : 'ישלם בשחרור'}</div>`;
-  } else if (isDone(c)) right = '<span class="tag green">הושלם</span>';
-  else if (!(+c.amount > 0)) right = '<span class="tag">בלי מחיר</span>';
-  else right = '<span class="tag green">שולם</span>';
-  return `<div class="row" role="button" tabindex="0" data-act="open" data-id="${c.id}">
-    ${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="m">${meta(c.problem, c.amount ? 'עסקה ' + money(c.amount) : '')}</div></div>
+  const price = +c.amount || 0;
+  const due = isDue(c);
+  let right;
+  if (!(price > 0)) right = '<span class="tag amber">חסר מחיר</span>';
+  else if (o > 0)
+    right = `<div class="big ${due ? 'late-tx' : ''}">${money(o)}</div><div class="small">${p > 0 ? 'שולם ' + money(p) + ' מ־' + money(price) : 'עוד לא שילם'}</div>`;
+  else right = isDone(c) ? '<span class="tag green">הושלם</span>' : `<span class="tag green">שולם ${money(price)}</span>`;
+  return `<div class="row ${due ? 'late' : ''}" role="button" tabindex="0" data-act="open" data-id="${c.id}">
+    ${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="m">${meta(c.problem, collectWhen(c))}</div></div>
     <div class="end">${right}</div>
     ${trackHtml(c)}
   </div>`;
 }
+
+// Search by name or phone, over inquiries and clients together.
+function searchHits(q) {
+  const s = q.trim().toLowerCase();
+  const digits = s.replace(/\D/g, '');
+  return visible()
+    .filter((c) => (c.name || '').toLowerCase().includes(s) || (digits.length >= 3 && (c.phone || '').replace(/\D/g, '').includes(digits)))
+    .sort((a, b) => (b.entered_at || '').localeCompare(a.entered_at || ''));
+}
+const searchBox = (q) =>
+  `<div class="searchbox">${icon('search', 'sm')}<input class="search" type="search" placeholder="חיפוש לפי שם או טלפון" value="${esc(q || '')}" data-input="q" aria-label="חיפוש"></div>`;
+const searchResults = (q) => {
+  const hits = searchHits(q);
+  return hits.length
+    ? `<div class="sec list">${hits.map((c) => (isWon(c) ? clientRow(c) : leadRow(c))).join('')}</div>`
+    : '<div class="sec list empty">לא נמצא אף אחד בשם או בטלפון הזה.</div>';
+};
 
 // ic = [icon name, colour] marks what kind of list it is.
 const section = (title, rows, extra = '', ic = null) =>
@@ -128,14 +157,32 @@ export function todayData() {
   const releases = all
     .filter((c) => isWon(c) && !c.released_on && c.release && daysUntil(c.release) <= state.cfg.remindDays)
     .sort((a, b) => a.release.localeCompare(b.release));
-  const collect = all.filter((c) => owedDueDay(c)).sort((a, b) => owedDays(b) - owedDays(a) || owed(b) - owed(a));
-  return { waiting, followups, releases, collect };
+  const collect = all.filter(isDue).sort((a, b) => owedDays(b) - owedDays(a) || owed(b) - owed(a));
+  const owedAll = all.filter(isWon).reduce((s, c) => s + owed(c), 0);
+  const won = all.filter(isWon);
+  const noPrice = won.filter((c) => !(+c.amount > 0)).length;
+  const noRelease = won.filter((c) => !c.release && !c.released_on);
+  return { waiting, followups, releases, collect, owedAll, noPrice, noRelease };
+}
+
+// Missing details that hide money or releases. Shown on Today until they are filled in.
+function todoHtml(d) {
+  const rows = [];
+  if (d.noPrice)
+    rows.push(`<button class="row" data-act="goto" data-tab="clients" data-k="clients" data-v="noprice"><div class="main"><div class="t">${d.noPrice === 1 ? 'לקוח אחד בלי מחיר' : d.noPrice + ' לקוחות בלי מחיר'}</div><div class="m">בלי מחיר לא רואים כמה הם חייבים</div></div><span class="tag amber">להשלים</span></button>`);
+  const calc = d.noRelease.filter((c) => c.blocked_on).length;
+  if (calc)
+    rows.push(`<button class="row" data-act="calcReleaseAll"><div class="main"><div class="t">${calc === 1 ? 'לקוח אחד בלי צפי שחרור' : calc + ' לקוחות בלי צפי שחרור'}</div><div class="m">לחשב לפי יום החסימה ועוד ${plural(+state.cfg.blockDays, 'יום', 'ימים')}</div></div><span class="tag amber">לחשב</span></button>`);
+  const noBlock = d.noRelease.length - calc;
+  if (noBlock)
+    rows.push(`<button class="row" data-act="goto" data-tab="clients" data-k="clients" data-v="process"><div class="main"><div class="t">${noBlock === 1 ? 'לקוח אחד בלי יום חסימה' : noBlock + ' לקוחות בלי יום חסימה'}</div><div class="m">בלי יום חסימה אין צפי שחרור</div></div><span class="tag amber">להשלים</span></button>`);
+  return rows.length ? `<section class="sec"><div class="sec-h"><span class="ico amber">${icon('edit', 'xs')}</span><h2>להשלים</h2></div><div class="list">${rows.join('')}</div></section>` : '';
 }
 
 export function urgentCount() {
   const d = todayData();
   const late = d.waiting.filter((c) => leadHeat(c, state.cfg.alertMin) === 'late').length;
-  return late + d.followups.length + d.releases.filter((c) => daysUntil(c.release) <= 0).length;
+  return late + d.followups.length + d.collect.length + d.releases.filter((c) => daysUntil(c.release) <= 0).length;
 }
 
 function greeting() {
@@ -156,6 +203,14 @@ function heroLine(d, collectSum) {
     const n = d.followups.length;
     return { say: n === 1 ? 'לקוח אחד מחכה שתחזור אליו.' : n + ' לקוחות מחכים שתחזור אליהם.', go: d.followups[0], goLabel: 'לכרטיס של ' + who(d.followups[0]) };
   }
+  if (d.collect.length) {
+    const n = d.collect.length;
+    return {
+      say: n === 1 ? `לקוח אחד צריך לשלם לך עכשיו: ${money(collectSum)}.` : `${n} לקוחות צריכים לשלם לך עכשיו: ${money(collectSum)}.`,
+      go: d.collect[0],
+      goLabel: 'לכרטיס של ' + who(d.collect[0]),
+    };
+  }
   if (d.releases.length) {
     const n = d.releases.length;
     const late = d.releases.filter((c) => daysUntil(c.release) < 0).length;
@@ -164,7 +219,13 @@ function heroLine(d, collectSum) {
       : n === 1 ? 'שחרור אחד מגיע היום או מחר.' : n + ' שחרורים מגיעים היום ומחר.';
     return { say, go: d.releases[0], goLabel: 'לכרטיס של ' + who(d.releases[0]) };
   }
-  if (collectSum) return { say: `יש ${money(collectSum)} לגבות מלקוחות שכבר שוחררו.`, go: d.collect[0], goLabel: 'לכרטיס של ' + who(d.collect[0]) };
+  if (d.noPrice)
+    return {
+      say: `אין משהו דחוף. אבל ${d.noPrice === 1 ? 'ללקוח אחד' : 'ל־' + d.noPrice + ' לקוחות'} חסר מחיר, ולכן לא רואים כמה הם חייבים.`,
+      goAttrs: 'data-act="goto" data-tab="clients" data-k="clients" data-v="noprice"',
+      goLabel: 'להשלים מחירים',
+    };
+  if (d.owedAll) return { say: `אין משהו דחוף. נשאר לגבות ${money(d.owedAll)} בהמשך.` };
   return { say: 'הכל מטופל. אין משהו דחוף עכשיו.' };
 }
 
@@ -176,11 +237,11 @@ export function todayView() {
   const hero = `<section class="hero">
     <div class="hi">${greeting()}, ${esc(fmtDay(today(), true))}</div>
     <p class="say">${h.say}</p>
-    ${h.go ? `<button class="go" data-act="open" data-id="${h.go.id}">${h.goLabel}${icon('arrow', 'xs')}</button>` : ''}
+    ${h.go || h.goAttrs ? `<button class="go" ${h.goAttrs || `data-act="open" data-id="${h.go.id}"`}>${h.goLabel}${icon('arrow', 'xs')}</button>` : ''}
     <div class="kpis">
       <button data-act="tab" data-tab="leads" class="${lateLeads ? 'hot' : ''}"><span class="v">${d.waiting.length}</span><span class="k">מחכים לתשובה</span></button>
       <button data-act="tab" data-tab="clients"><span class="v">${d.releases.length}</span><span class="k">שחרורים קרובים</span></button>
-      <button data-act="tab" data-tab="money" class="${collectSum ? 'hot' : ''}"><span class="v">${money(collectSum)}</span><span class="k">לגבות עכשיו</span></button>
+      <button data-act="tab" data-tab="money" class="${collectSum ? 'hot' : ''}"><span class="v">${money(d.owedAll)}</span><span class="k">${collectSum ? 'נשאר לגבות, ' + money(collectSum) + ' עכשיו' : 'נשאר לגבות'}</span></button>
     </div>
   </section>`;
 
@@ -189,19 +250,20 @@ export function todayView() {
     section('לחזור אליהם', d.followups.map(leadRow), '', ['bell', 'amber']);
   const accounts =
     section('שחרורים', d.releases.map((c) => clientRow(c)), '', ['calendar', 'blue']) +
-    section('לגבות', d.collect.map((c) => clientRow(c, { showOwed: true })), '', ['coin', 'green']);
+    section('לגבות עכשיו', d.collect.map((c) => clientRow(c)), '', ['coin', 'red']);
 
+  const todo = todoHtml(d);
   return (
     header('היום') +
     hero +
-    (cols(people, accounts) ||
+    (cols(people, accounts + todo) ||
       `<div class="sec list empty"><b>אין משהו דחוף עכשיו</b>פנייה חדשה נכנסה? לחץ על "פנייה חדשה".</div>`)
   );
 }
 
 // ---------- פניות ----------
 
-export function leadsView(filter) {
+export function leadsView(filter, q) {
   const all = visible().filter((c) => !isWon(c));
   const counts = { open: 0, new: 0, talking: 0, quoted: 0, lost: 0 };
   for (const c of all) {
@@ -242,37 +304,36 @@ export function leadsView(filter) {
       : `<div class="sec list">${list.map(leadRow).join('')}</div>`;
   return (
     header('פניות', counts.new ? plural(counts.new, 'פנייה אחת מחכה לתשובה', 'פניות מחכות לתשובה') : 'כל הפניות טופלו') +
-    filters +
-    (list.length ? body : `<div class="sec list empty">${empty}</div>`)
+    searchBox(q) +
+    (q ? searchResults(q) : filters + (list.length ? body : `<div class="sec list empty">${empty}</div>`))
   );
 }
 
 // ---------- לקוחות ----------
 
 export function clientsView(filter, q) {
-  let all = visible().filter(isWon);
+  const all = visible().filter(isWon);
+  const noPrice = (c) => !(+c.amount > 0);
   const counts = {
     process: all.filter((c) => !c.released_on).length,
     owed: all.filter((c) => owed(c) > 0).length,
     done: all.filter(isDone).length,
     all: all.length,
+    noprice: all.filter(noPrice).length,
   };
-  const overdue = all.some((c) => owedDueDay(c));
-  const filters = tally(
-    'clients',
-    [['process', 'ממתינים לשחרור', counts.process], ['owed', 'חייבים', counts.owed, overdue], ['done', 'הושלמו', counts.done], ['all', 'כולם', counts.all]],
-    filter
-  );
+  const dueAny = all.some(isDue);
+  const filters =
+    tally(
+      'clients',
+      [['process', 'ממתינים לשחרור', counts.process], ['owed', 'נשאר לגבות', counts.owed, dueAny], ['done', 'הושלמו', counts.done], ['all', 'כולם', counts.all]],
+      filter
+    ) +
+    (counts.noprice || filter === 'noprice'
+      ? `<div class="tally-foot"><button class="pill ${filter === 'noprice' ? 'on' : ''} ${counts.noprice ? 'warn' : ''}" data-act="filter" data-k="clients" data-v="noprice" aria-pressed="${filter === 'noprice'}">חסר מחיר<span class="c">${counts.noprice}</span></button></div>`
+      : '');
   let list = all.filter((c) =>
-    filter === 'process' ? !c.released_on : filter === 'owed' ? owed(c) > 0 : filter === 'done' ? isDone(c) : true
+    filter === 'process' ? !c.released_on : filter === 'owed' ? owed(c) > 0 : filter === 'done' ? isDone(c) : filter === 'noprice' ? noPrice(c) : true
   );
-  if (q) {
-    const s = q.trim().toLowerCase();
-    const digits = s.replace(/\D/g, '');
-    list = visible().filter(
-      (c) => (c.name || '').toLowerCase().includes(s) || (digits.length >= 3 && (c.phone || '').replace(/\D/g, '').includes(digits))
-    );
-  }
   list.sort((a, b) =>
     filter === 'process'
       ? (a.release || '9').localeCompare(b.release || '9')
@@ -280,9 +341,11 @@ export function clientsView(filter, q) {
       ? owedDays(b) - owedDays(a) || owed(b) - owed(a)
       : (b.closed_at || '').localeCompare(a.closed_at || '')
   );
-  const rows = list.map((c) => (isWon(c) ? clientRow(c) : leadRow(c)));
+  const rows = list.map((c) => clientRow(c));
   let body = `<div class="sec list">${rows.join('')}</div>`;
-  if (!q && filter === 'process') {
+  if (filter === 'noprice') {
+    body = `<p class="note">לקוחות שנרשמו בלי מחיר, ולכן לא רואים כמה הם חייבים. פתח כל אחד ולחץ "רישום מחיר ותשלום".</p>` + body;
+  } else if (filter === 'process') {
     // Grouped by when the account should come back, so a late one cannot hide in the list.
     const left = (c) => (c.release ? daysUntil(c.release) : null);
     const group = (test) => list.filter((c) => test(left(c))).map((c) => clientRow(c));
@@ -290,17 +353,24 @@ export function clientsView(filter, q) {
       section('עבר תאריך השחרור', group((d) => d !== null && d < 0), '', ['clock', 'red']) +
       section('משתחררים השבוע', group((d) => d !== null && d >= 0 && d <= 7), '', ['unlock', 'blue']) +
       section('בהמשך', group((d) => d !== null && d > 7), '', ['calendar', 'grey']) +
-      section('בלי תאריך שחרור', group((d) => d === null), '', ['edit', 'grey']);
-  } else if (!q && filter === 'owed') {
+      section(
+        'בלי תאריך שחרור',
+        group((d) => d === null),
+        list.some((c) => !c.release && c.blocked_on) ? '<button class="link" data-act="calcReleaseAll">לחשב לפי יום החסימה</button>' : '',
+        ['edit', 'grey']
+      );
+  } else if (filter === 'owed') {
     body =
-      section('חייבים לך עכשיו', list.filter((c) => owedDueDay(c)).map((c) => clientRow(c, { showOwed: true })), '', ['coin', 'red']) +
-      section('ישלמו בשחרור', list.filter((c) => !owedDueDay(c)).map((c) => clientRow(c, { showOwed: true })), '', ['calendar', 'blue']);
+      section('לגבות עכשיו', list.filter(isDue).map((c) => clientRow(c)), '', ['coin', 'red']) +
+      section('לגבות בהמשך', list.filter((c) => !isDue(c)).map((c) => clientRow(c)), '', ['calendar', 'blue']);
   }
+  const owedSum = all.reduce((s, c) => s + owed(c), 0);
   return (
-    header('לקוחות', plural(counts.process, 'לקוח אחד ממתין לשחרור', 'לקוחות ממתינים לשחרור')) +
-    `<div class="searchbox">${icon('search', 'sm')}<input class="search" type="search" placeholder="חיפוש לפי שם או טלפון" value="${esc(q || '')}" data-input="q" aria-label="חיפוש"></div>` +
-    (q ? '' : filters) +
-    (rows.length ? body : `<div class="sec list empty">${q ? 'לא נמצא לקוח בשם או בטלפון הזה.' : 'אין כאן לקוחות כרגע.'}</div>`)
+    header('לקוחות', plural(counts.process, 'לקוח אחד ממתין לשחרור', 'לקוחות ממתינים לשחרור') + (owedSum ? ', נשאר לגבות ' + money(owedSum) : '')) +
+    searchBox(q) +
+    (q
+      ? searchResults(q)
+      : filters + (rows.length ? body : `<div class="sec list empty">${filter === 'noprice' ? 'לכל הלקוחות יש מחיר.' : 'אין כאן לקוחות כרגע.'}</div>`))
   );
 }
 
@@ -314,25 +384,26 @@ export function moneyView() {
   const thisMonth = pays.filter((p) => monthKey(p.day) === m).reduce((s, p) => s + p.amount, 0);
   const prevKey = monthKey(addDays(m + '-01', -1));
   const lastMonth = pays.filter((p) => monthKey(p.day) === prevKey).reduce((s, p) => s + p.amount, 0);
-  const owedAll = won.reduce((s, c) => s + owed(c), 0);
-  const due = won.filter((c) => owedDueDay(c));
+  const owing = won.filter((c) => owed(c) > 0);
+  const owedAll = owing.reduce((s, c) => s + owed(c), 0);
+  const due = owing.filter(isDue).sort((a, b) => owedDays(b) - owedDays(a) || owed(b) - owed(a));
   const dueSum = due.reduce((s, c) => s + owed(c), 0);
-  const upcoming = won.filter((c) => owed(c) > 0 && !owedDueDay(c)).sort((a, b) => (a.release || '9').localeCompare(b.release || '9'));
-  due.sort((a, b) => owedDays(b) - owedDays(a) || owed(b) - owed(a));
+  const later = owing.filter((c) => !isDue(c)).sort((a, b) => (owedDueDay(a) || a.release || '9').localeCompare(owedDueDay(b) || b.release || '9'));
+  const noPrice = won.filter((c) => !(+c.amount > 0)).length;
   const recent = pays.sort((a, b) => b.day.localeCompare(a.day)).slice(0, 12);
 
-  // Who owes comes first; the bar splits all unpaid money into "owed now" and "comes in at release".
-  const later = owedAll - dueSum;
+  // Everything still unpaid, split into "collect now" and "collect later".
+  const laterSum = owedAll - dueSum;
   const nowPct = owedAll ? Math.round((dueSum / owedAll) * 100) : 0;
   const split = owedAll
-    ? `<div class="split" aria-hidden="true">${dueSum ? `<i class="now" style="width:${nowPct}%"></i>` : ''}${later ? `<i class="later" style="width:${100 - nowPct}%"></i>` : ''}</div>
-      <div class="legend"><span><i class="sw now"></i>עכשיו <b>${money(dueSum)}</b></span><span><i class="sw later"></i>בשחרור <b>${money(later)}</b> · ${plural(upcoming.length, 'לקוח אחד', 'לקוחות')}</span><span>סך הכל פתוח <b>${money(owedAll)}</b></span></div>`
+    ? `<div class="split" aria-hidden="true">${dueSum ? `<i class="now" style="width:${nowPct}%"></i>` : ''}${laterSum ? `<i class="later" style="width:${100 - nowPct}%"></i>` : ''}</div>
+      <div class="legend"><span><i class="sw now"></i>לגבות עכשיו <b>${money(dueSum)}</b></span><span><i class="sw later"></i>בהמשך <b>${money(laterSum)}</b></span></div>`
     : '';
   const stats = `<div class="mtop">
     <div class="mcard">
-      <div class="k">חייבים לך עכשיו</div>
-      <div class="v ${dueSum ? 'late-tx' : ''}">${money(dueSum)}</div>
-      <div class="d">${due.length ? plural(due.length, 'לקוח אחד שכבר שוחרר ועוד לא שילם', 'לקוחות שכבר שוחררו ועוד לא שילמו') : 'אף לקוח משוחרר לא חייב לך כרגע'}</div>
+      <div class="k">נשאר לגבות</div>
+      <div class="v ${dueSum ? 'late-tx' : ''}">${money(owedAll)}</div>
+      <div class="d">${owing.length ? plural(owing.length, 'לקוח אחד עוד לא שילם הכל', 'לקוחות עוד לא שילמו הכל') : 'כל הלקוחות שילמו את מה שנרשם'}</div>
       ${split}
     </div>
     <div class="mcard">
@@ -341,6 +412,9 @@ export function moneyView() {
       <div class="d">חודש שעבר: ${money(lastMonth)}</div>
     </div>
   </div>`;
+  const missing = noPrice
+    ? `<div class="warnbox">${noPrice === 1 ? 'ללקוח אחד' : 'ל־' + noPrice + ' לקוחות'} אין מחיר, ולכן הם לא נספרים בסכום. <button class="link" data-act="goto" data-tab="clients" data-k="clients" data-v="noprice" style="color:inherit;font-weight:600;text-decoration:underline">להשלים מחירים</button></div>`
+    : '';
 
   const payRows = recent.map(
     (p) => `<div class="row" role="button" tabindex="0" data-act="open" data-id="${p.c.id}">
@@ -348,14 +422,15 @@ export function moneyView() {
       <div class="end big ok-tx">${money(p.amount)}</div></div>`
   );
   return (
-    header('כסף', 'מי חייב, כמה ומאיזה יום') +
+    header('כסף', 'כמה נשאר לגבות, ממי ומתי') +
     stats +
+    missing +
     cols(
-      section('חייבים לך עכשיו', due.map((c) => clientRow(c, { showOwed: true })), '', ['coin', 'red']) +
-        section('ישלמו בשחרור', upcoming.map((c) => clientRow(c, { showOwed: true })), '', ['calendar', 'blue']),
+      section('לגבות עכשיו', due.map((c) => clientRow(c)), '', ['coin', 'red']) +
+        section('לגבות בהמשך', later.map((c) => clientRow(c)), '', ['calendar', 'blue']),
       section('תשלומים אחרונים', payRows, '', ['check', 'green'])
     ) +
-    (!due.length && !upcoming.length && !recent.length ? `<div class="sec list empty"><b>אין עדיין תשלומים</b>כשתסגור עסקה ותרשום תשלום, הוא יופיע כאן.</div>` : '')
+    (!owing.length && !recent.length ? `<div class="sec list empty"><b>אין עדיין תשלומים</b>כשלקוח ישלם, התשלום יופיע כאן.</div>` : '')
   );
 }
 
@@ -410,8 +485,8 @@ export function numbersView(period) {
 
   const stats = `<div class="band">
     <div class="cell"><div class="v">${cohort.length}</div><div class="k">פניות נכנסו</div></div>
-    <div class="cell"><div class="v">${cohort.length ? pct(wonC.length, cohort.length) + '%' : '—'}</div><div class="k">נסגרו מתוכן</div><div class="d">${cohort.length || !closedIn.length ? wonC.length + ' עסקאות' : plural(closedIn.length, 'עסקה אחת נסגרה', 'עסקאות נסגרו')}</div></div>
-    <div class="cell"><div class="v">${money(income)}</div><div class="k">נכנס לקופה</div><div class="d">עסקאות שנסגרו: ${money(dealValue)}</div></div>
+    <div class="cell"><div class="v">${cohort.length ? pct(wonC.length, cohort.length) + '%' : '—'}</div><div class="k">הפכו ללקוחות</div><div class="d">${cohort.length || !closedIn.length ? plural(wonC.length, 'לקוח אחד', 'לקוחות') : plural(closedIn.length, 'לקוח חדש אחד', 'לקוחות חדשים')}</div></div>
+    <div class="cell"><div class="v">${money(income)}</div><div class="k">נכנס לקופה</div><div class="d">שווי העסקאות החדשות: ${money(dealValue)}</div></div>
     <div class="cell"><div class="v">${priced.length ? money(dealValue / priced.length) : '—'}</div><div class="k">עסקה ממוצעת</div>${priced.length < closedIn.length ? `<div class="d">${plural(closedIn.length - priced.length, 'עסקה אחת בלי מחיר', 'עסקאות בלי מחיר')}</div>` : ''}</div>
     <div class="cell"><div class="v">${fmtMinutes(response)}</div><div class="k">זמן תגובה (חציון)</div><div class="d">מהפנייה ועד שיצרת קשר</div></div>
     <div class="cell"><div class="v">${toRelease === null ? '—' : Math.round(toRelease) + ' ימים'}</div><div class="k">עד שחרור (חציון)</div><div class="d">${plural(releasedIn.length, 'שחרור אחד', 'שחרורים')}</div></div>
@@ -420,11 +495,11 @@ export function numbersView(period) {
   const step = (lbl, n) => `<div class="fstep"><div class="lbl"><span>${lbl}</span><b>${n}${cohort.length ? ' (' + pct(n, cohort.length) + '%)' : ''}</b></div><div class="fbar"><i style="width:${pct(n, cohort.length)}%"></i></div></div>`;
   const funnel = cohort.length
     ? `<section class="sec">${secHead('מה קרה לפניות', ['inbox', 'blue'])}<div class="funnel">
-        ${step('נכנסו', cohort.length)}${step('דיברת איתם', contacted.length)}${step('קיבלו הצעת מחיר', quoted.length)}${step('נסגרו', wonC.length)}
+        ${step('נכנסו', cohort.length)}${step('דיברת איתם', contacted.length)}${step('קיבלו הצעת מחיר', quoted.length)}${step('הפכו ללקוחות', wonC.length)}
       </div>${lostC.length ? `<p class="note">${plural(lostC.length, 'פנייה אחת לא נסגרה', 'פניות לא נסגרו')}: ${reasonSummary(lostC)}</p>` : ''}</section>`
     : importedIn.length
-      ? `<div class="sec list empty"><b>לא נרשמו פניות באפליקציה ב${label}</b>${plural(importedIn.length, 'לקוח אחד נכנס', 'לקוחות נכנסו')} מהטבלה "${esc(importedIn[0].imported_from)}". בטבלה יש רק מי שכבר סגר, ולכן אין כאן אחוז סגירה או זמן תגובה.</div>`
-      : `<div class="sec list empty"><b>אין פניות ב${label}</b>כשתרשום פניות, תראה כאן כמה נסגרו ומאיפה הן הגיעו.</div>`;
+      ? `<div class="sec list empty"><b>לא נרשמו פניות באפליקציה ב${label}</b>${plural(importedIn.length, 'לקוח אחד נכנס', 'לקוחות נכנסו')} מהטבלה "${esc(importedIn[0].imported_from)}". בטבלה יש רק מי שכבר הפך ללקוח, ולכן אין כאן אחוז סגירה או זמן תגובה.</div>`
+      : `<div class="sec list empty"><b>אין פניות ב${label}</b>כשתרשום פניות, תראה כאן כמה הפכו ללקוחות ומאיפה הן הגיעו.</div>`;
 
   return (
     header('מספרים', label) +
@@ -463,7 +538,7 @@ function breakdown(title, cohort, key, order, ic) {
     )
     .join('');
   return `<section class="sec">${secHead(title, ic)}<div class="list"><table class="t">
-    <thead><tr><th></th><th class="n">פניות</th><th class="n">נסגרו</th><th class="n">אחוז</th><th class="n">שווי</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+    <thead><tr><th></th><th class="n">פניות</th><th class="n">לקוחות</th><th class="n">אחוז</th><th class="n">שווי</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 
 function incomeBars(all) {
@@ -501,27 +576,57 @@ function responded(c) {
   return t === 'עכשיו' ? 'יצרת קשר מיד' : 'יצרת קשר אחרי ' + t;
 }
 
-export function caseSheet(c) {
-  const o = owed(c);
+// The money of one client: deal, paid, left to collect, and when. Always at the top of the card.
+function moneyBox(c) {
+  const price = +c.amount || 0;
   const p = paid(c);
+  const o = owed(c);
+  if (!(price > 0)) {
+    return `<div class="mbox none">
+      <div class="mb-say"><b>עוד לא נרשם מחיר לעסקה</b><span>${p ? 'שולם עד עכשיו ' + money(p) + '. ' : ''}כמה עלתה העסקה וכמה הוא כבר שילם?</span></div>
+      <div class="actions"><button class="btn primary" data-act="pay" data-id="${c.id}">${icon('coin', 'sm')}רישום מחיר ותשלום</button></div>
+    </div>`;
+  }
+  const pct = Math.min(100, Math.round((p / price) * 100));
+  const due = isDue(c);
+  let when = '';
+  if (o > 0) {
+    if (due) when = `<span class="late-tx">${owedDays(c) > 0 ? 'היה צריך לגבות לפני ' + plural(owedDays(c), 'יום', 'ימים') : 'לגבות היום'}</span>`;
+    else if (c.collect_on) when = `לגבות ב${esc(fmtDay(c.collect_on, true))} (${relDay(c.collect_on)})`;
+    else if (c.release) when = `לגבות בשחרור (צפוי ${fmtDay(c.release)})`;
+    else when = '<span class="warm-tx">לגבות בשחרור, אבל אין צפי שחרור, אז לא תקבל תזכורת. קבע יום לגבייה או חשב צפי שחרור.</span>';
+  } else when = '<span class="ok-tx">שולם במלואו</span>';
+  const over = p > price ? `<p class="mb-when warm-tx">שולם ${money(p - price)} יותר מהמחיר. בדוק את המחיר או את התשלומים.</p>` : '';
+  return `<div class="mbox ${o > 0 ? (due ? 'due' : '') : 'paid'}">
+    <div class="mb3">
+      <div><span>עסקה</span><b>${money(price)}</b></div>
+      <div><span>שולם</span><b>${money(p)}</b></div>
+      <div class="rest"><span>נשאר לגבות</span><b>${money(o)}</b></div>
+    </div>
+    <div class="paybar" role="img" aria-label="שולם ${pct} אחוז מהעסקה"><i style="width:${pct}%"></i></div>
+    <p class="mb-when">${when}</p>${over}
+    ${o > 0 ? `<div class="actions"><button class="btn primary" data-act="pay" data-id="${c.id}">${icon('coin', 'sm')}קיבלתי תשלום</button>${c.phone ? `<button class="btn" data-act="wa" data-id="${c.id}">${icon('wa', 'sm')}תזכורת תשלום</button>` : ''}</div>` : ''}
+    <div class="mb-foot"><button class="link" data-act="price" data-id="${c.id}">שינוי מחיר</button>${o > 0 ? `<button class="link" data-act="pay" data-id="${c.id}" data-when="1">שינוי מועד הגבייה</button>` : ''}</div>
+  </div>`;
+}
+
+export function caseSheet(c) {
   let hero = '';
   if (c.stage === 'new') {
     hero = `<div class="hero-line">נכנס <b>${ago(c.entered_at)}</b>, ועוד לא יצרת קשר.</div>`;
   } else if (isOpen(c)) {
     hero = `<div class="hero-line">נכנס <b>${ago(c.entered_at)}</b>${c.first_contact_at ? ', ' + responded(c) : ''}.</div>`;
+    if (c.stage === 'quoted' && +c.amount > 0)
+      hero += `<div class="hero-line">הצעת מחיר <b>${money(c.amount)}</b>${c.quoted_at ? ', נשלחה ' + ago(c.quoted_at) : ''}. <button class="link" data-act="quote" data-id="${c.id}">שינוי</button></div>`;
   } else if (isWon(c)) {
     const t = track(c);
     const parts = [];
     if (c.closed_at) {
       const n = Math.max(0, daysBetween(dayOf(c.closed_at), today()));
-      parts.push(n === 0 ? 'נסגר <b>היום</b>' : n === 1 ? 'נסגר <b>אתמול</b>' : `נסגר לפני <b>${n} ימים</b>`);
+      parts.push(n === 0 ? 'הפך ללקוח <b>היום</b>' : n === 1 ? 'הפך ללקוח <b>אתמול</b>' : `לקוח כבר <b>${n} ימים</b>`);
     }
     if (t && !t.done) parts.push(t.late ? `<span class="late-tx">השחרור באיחור של ${plural(-t.left, 'יום', 'ימים')}</span>` : t.left === 0 ? 'משתחרר היום' : `נשארו <b>${plural(t.left, 'יום', 'ימים')}</b> לשחרור`);
-    hero = `<div class="hero-line">${parts.join(', ')}.</div>` +
-      (o > 0
-        ? `<div class="hero-line">${owedDays(c) > 0 ? `<span class="late-tx">חייב <b>${money(o)}</b> כבר ${plural(owedDays(c), 'יום', 'ימים')}</span>` : `נשאר לשלם <b>${money(o)}</b>${c.released_on ? '' : ' בשחרור'}`}${p ? ` (שילם ${money(p)})` : ''}.</div>`
-        : c.amount ? `<div class="hero-line ok-tx">שולם במלואו: ${money(p)}.</div>` : '<div class="hero-line">עוד לא נרשם מחיר לעסקה.</div>') +
-      trackHtml(c);
+    hero = (parts.length ? `<div class="hero-line">${parts.join(', ')}.</div>` : '') + moneyBox(c);
   } else if (c.stage === 'lost') {
     hero = `<div class="hero-line">לא נסגר${c.lost_reason ? ': ' + esc(c.lost_reason) : ''}.</div>`;
   }
@@ -535,8 +640,8 @@ export function caseSheet(c) {
     const st = ['new', 'talking', 'quoted']
       .map((s) => `<button class="${c.stage === s ? 'on' : ''}" data-act="stage" data-id="${c.id}" data-v="${s}">${STAGES[s]}</button>`)
       .join('');
-    flow = `<div class="stagebar" style="grid-template-columns:repeat(3,1fr)">${st}</div>
-      <div class="actions"><button class="btn primary" data-act="win" data-id="${c.id}">${icon('check', 'sm')}נסגר</button><button class="btn" data-act="lose" data-id="${c.id}">לא נסגר</button></div>`;
+    flow = `<div class="card"><h4>איפה הפנייה עומדת</h4><div class="stagebar" style="grid-template-columns:repeat(3,1fr);margin-top:0">${st}</div>
+      <div class="actions"><button class="btn primary" data-act="win" data-id="${c.id}">${icon('check', 'sm')}שילם: העברה ללקוחות</button><button class="btn" data-act="lose" data-id="${c.id}">לא נסגר</button></div></div>`;
     if (isOpen(c) && c.stage !== 'new') {
       const fu = [['1h', 'בעוד שעה'], ['eve', 'הערב'], ['tmr', 'מחר בבוקר'], ['3d', 'בעוד 3 ימים']]
         .map(([k, l]) => `<button class="chip" data-act="followup" data-id="${c.id}" data-v="${k}">${l}</button>`)
@@ -544,10 +649,13 @@ export function caseSheet(c) {
       flow += `<div class="card"><h4>להזכיר לי לחזור אליו${c.followup_at ? ` (כרגע: ${esc(fmtMoment(c.followup_at))})` : ''}</h4><div class="chips">${fu}${c.followup_at ? `<button class="chip" data-act="followup" data-id="${c.id}" data-v="none">בלי תזכורת</button>` : ''}</div></div>`;
     }
   } else if (isWon(c)) {
-    flow = `<div class="actions">
-      ${!(+c.amount > 0) ? `<button class="btn primary" data-act="pay" data-id="${c.id}">מחיר ותשלום</button>` : o > 0 ? `<button class="btn primary" data-act="pay" data-id="${c.id}">קיבלתי תשלום</button>` : ''}
-      ${!c.released_on ? `<button class="btn" data-act="released" data-id="${c.id}">${icon('check', 'sm')}שוחרר</button>` : ''}
-    </div>`;
+    const tr = trackHtml(c);
+    flow = `<div class="card"><h4>שחרור החשבון</h4>${
+      tr ||
+      (c.blocked_on
+        ? `<p class="hint" style="margin:0">נחסם ב־${fmtDay(c.blocked_on)}, ואין צפי שחרור.</p><div class="actions"><button class="btn primary" data-act="calcRelease" data-id="${c.id}">לחשב צפי שחרור (${plural(+state.cfg.blockDays, 'יום', 'ימים')} מהחסימה)</button></div>`
+        : `<p class="hint" style="margin:0">אין יום חסימה ואין צפי שחרור. <button class="link" data-act="edit" data-id="${c.id}">להוסיף את יום החסימה</button></p>`)
+    }${!c.released_on ? `<div class="actions"><button class="btn" data-act="released" data-id="${c.id}">${icon('check', 'sm')}החשבון שוחרר</button></div>` : ''}</div>`;
   }
 
   const kv = [
@@ -555,9 +663,7 @@ export function caseSheet(c) {
     ['בעיה', esc(c.problem)],
     ['מקור', esc(c.source)],
     ['פנה דרך', esc(c.channel)],
-    ['מחיר', c.amount ? money(c.amount) : ''],
-    ['שולם', isWon(c) && c.amount ? money(p) : ''],
-    ['נשאר לשלם', isWon(c) && c.amount ? money(o) : ''],
+    [c.stage === 'quoted' ? 'הצעת מחיר' : 'מחיר', !isWon(c) && c.amount ? money(c.amount) : ''],
     ['נחסם', c.blocked_on ? fmtDay(c.blocked_on) : ''],
     ['צפי שחרור', c.release ? fmtDay(c.release) + (c.released_on ? '' : ' (' + relDay(c.release) + ')') : ''],
     ['שוחרר', c.released_on ? fmtDay(c.released_on) : ''],
@@ -573,22 +679,50 @@ export function caseSheet(c) {
     : '';
 
   const log = (c.log || []).slice(0, 30).map((l) => `<li><span class="x">${esc(l.text)}</span><span class="w">${esc(fmtMoment(l.at))}</span></li>`).join('');
+  const undo = isWon(c) && !(c.payments || []).length ? `<button class="btn ghost" data-act="unwin" data-id="${c.id}">החזרה לפניות</button>` : '';
 
   return `<div class="grab"></div>
     <div class="sheet-h">${avatar(c)}<h3>${who(c)}</h3><button class="iconbtn" data-act="edit" data-id="${c.id}" aria-label="עריכת פרטים">${icon('edit')}</button><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
-    <div><span class="tag ${isWon(c) ? 'green' : c.stage === 'lost' ? '' : 'blue'}">${STAGES[c.stage]}</span> ${c.stage === 'new' ? timerChip(c) : ''}</div>
+    <div><span class="tag ${isWon(c) ? 'green' : c.stage === 'lost' ? '' : 'blue'}">${isWon(c) ? 'לקוח' : 'פנייה: ' + STAGES[c.stage]}</span> ${c.stage === 'new' ? timerChip(c) : ''}</div>
     ${hero}${contact}${flow}
     ${kv ? `<div class="card"><h4>פרטים</h4><dl class="kv">${kv}</dl>${!c.problem || !c.source ? `<button class="btn ghost" style="margin-top:10px;width:100%" data-act="edit" data-id="${c.id}">להשלים פרטים חסרים</button>` : ''}</div>` : `<div class="card"><button class="btn" style="width:100%" data-act="edit" data-id="${c.id}">להוסיף פרטים</button></div>`}
     ${pays}
     <div class="card"><h4>הערות</h4><textarea class="input" data-note="${c.id}" placeholder="מה סיכמתם, מה חסר, כל דבר שחשוב לזכור">${esc(c.notes)}</textarea></div>
     <div class="card"><h4>מה קרה עד עכשיו</h4><ul class="timeline">${log}</ul></div>
-    <div class="actions"><button class="btn danger ghost" data-act="delete" data-id="${c.id}">מחיקת ${isWon(c) ? 'הלקוח' : 'הפנייה'}</button></div>`;
+    <div class="actions">${undo}<button class="btn danger ghost" data-act="delete" data-id="${c.id}">מחיקת ${isWon(c) ? 'הלקוח' : 'הפנייה'}</button></div>`;
 }
 
 // ---------- Forms ----------
 
 const chips = (group, options, current) =>
   `<div class="chips">${options.map((o) => `<button type="button" class="chip ${current === o ? 'on' : ''}" data-act="pick" data-g="${group}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+// Same, when the stored value differs from the label: pairs of [value, label].
+const chipsKV = (group, pairs, current) =>
+  `<div class="chips">${pairs.map(([v, l]) => `<button type="button" class="chip ${(current ?? '') === v ? 'on' : ''}" data-act="pick" data-g="${group}" data-v="${esc(v)}">${esc(l)}</button>`).join('')}</div>`;
+
+// When to collect what is left. Empty value = when the account is released.
+function collectField(c, d, left, hasRelease) {
+  if (!(left > 0)) return '<div data-live="collect"></div>';
+  const released = !!(c && c.released_on);
+  const opts = [['', released ? 'עכשיו (כבר שוחרר)' : hasRelease ? 'בשחרור' : 'בשחרור (אין צפי)']];
+  if (!released) opts.push([today(), 'היום']);
+  opts.push([addDays(today(), 1), 'מחר'], [addDays(today(), 7), 'בעוד שבוע'], [addDays(today(), 14), 'בעוד שבועיים']);
+  const cur = d.collect || '';
+  if (cur && !opts.some(([v]) => v === cur)) opts.push([cur, fmtDay(cur)]);
+  const hint =
+    !cur && !released && !hasRelease
+      ? '<div class="warnbox">אין צפי שחרור, אז "בשחרור" לא יזכיר לך לגבות. עדיף לבחור יום.</div>'
+      : '<p class="hint">מהיום הזה הלקוח יופיע במסך "היום" ברשימה "לגבות עכשיו".</p>';
+  return `<div class="field" data-live="collect"><label>מתי לגבות את היתרה של ${money(left)}</label>${chipsKV('collect', opts, cur)}${hint}</div>`;
+}
+
+// The live totals of a payment form.
+function sumBox(price, paidTotal, left, warn) {
+  if (!price) return '<div class="card" data-live="sum"><p class="hint" style="margin:0">כתוב את המחיר, ותראה כאן כמה נשאר לגבות.</p></div>';
+  return `<div class="card" data-live="sum"><dl class="kv"><dt>עסקה</dt><dd>${money(price)}</dd><dt>שולם</dt><dd>${money(paidTotal)}</dd><dt>נשאר לגבות</dt><dd><b>${money(left)}</b></dd></dl>${
+    warn ? `<div class="warnbox">${warn}</div>` : ''
+  }</div>`;
+}
 
 export function newLeadSheet(d) {
   return `<div class="grab"></div>
@@ -602,26 +736,51 @@ export function newLeadSheet(d) {
     <div class="field"><label>פנה דרך</label>${chips('channel', CHANNELS, d.channel)}</div>
     <div class="field"><label>מאיפה הגיע</label>${chips('source', SOURCES, d.source)}</div>
     <div class="field"><label>מה הבעיה</label>${chips('problem', PROBLEMS, d.problem)}</div>
-    <div class="field"><label>מה המצב</label>${chips('state', ['פנייה חדשה, עוד לא דיברנו', 'כבר דיברנו', 'כבר סגרנו'], d.state || 'פנייה חדשה, עוד לא דיברנו')}</div>
+    <div class="field"><label>מה המצב</label>${chips('state', ['פנייה חדשה, עוד לא דיברנו', 'כבר דיברנו', 'כבר שילם'], d.state || 'פנייה חדשה, עוד לא דיברנו')}</div>
     ${d.message ? `<div class="field"><label>ההודעה שלו</label><textarea class="input" data-draft="message">${esc(d.message)}</textarea></div>` : ''}
-    <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveLead" ${!(d.phone || d.name) ? 'disabled' : ''}>${d.state === 'כבר סגרנו' ? 'המשך לסגירה' : 'שמירה'}</button></div>`;
+    <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveLead" ${!(d.phone || d.name) ? 'disabled' : ''}>${d.state === 'כבר שילם' ? 'המשך: מחיר ותשלום' : 'שמירה'}</button></div>`;
 }
 
+// An inquiry becomes a client here, and only with a first payment.
 export function winSheet(c, d) {
+  const price = +d.amount || 0;
+  const now = +d.paidNow || 0;
+  const before = paid(c);
+  const left = Math.max(0, price - before - now);
+  const over = price > 0 && before + now > price;
   const release = releaseFrom(d.blocked_on, d.days);
-  const halves = d.amount ? [['0', 'עוד לא שילם'], [String(Math.round(d.amount / 2)), 'חצי: ' + money(d.amount / 2)], [String(d.amount), 'הכל: ' + money(d.amount)]] : [];
+  const opts = price ? [[String(Math.round(price / 2)), 'חצי: ' + money(price / 2)], [String(price), 'הכל: ' + money(price)]] : [];
+  const canSave = price > 0 && now > 0 && !over;
   return `<div class="grab"></div>
-    <div class="sheet-h"><h3>סגירת עסקה</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
+    <div class="sheet-h"><h3>העברה ללקוחות</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
     <div class="sub" style="color:var(--muted)">${who(c)}${c.problem ? ', ' + esc(c.problem) : ''}</div>
-    <div class="field"><label for="w_amount">מחיר שסגרתם ₪</label><input id="w_amount" class="input big" type="number" inputmode="numeric" data-draft="amount" value="${d.amount || ''}"></div>
-    <div class="field"><label>כמה שילם עכשיו</label><div data-live="paid">${halves.length ? `<div class="chips">${halves.map(([v, l]) => `<button type="button" class="chip ${String(d.paidNow ?? '0') === v ? 'on' : ''}" data-act="pick" data-g="paidNow" data-v="${v}">${l}</button>`).join('')}</div>` : ''}</div>
-      <input class="input" style="margin-top:8px" type="number" inputmode="numeric" data-draft="paidNow" value="${d.paidNow && d.paidNow !== '0' ? d.paidNow : ''}" placeholder="סכום אחר"></div>
+    <p class="hint">לקוח הוא מי ששילם. סיכמתם מחיר והוא עוד לא שילם? <button class="link" data-act="quote" data-id="${c.id}">לשמור כהצעת מחיר</button>, והוא יישאר בפניות.</p>
+    <div class="field"><label for="w_amount">מחיר העסקה ₪</label><input id="w_amount" class="input big" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount ?? '')}"></div>
+    <div class="field"><label for="w_paid">כמה שילם</label><div data-live="paid">${opts.length ? chipsKV('paidNow', opts, String(d.paidNow ?? '')) : ''}</div>
+      <input id="w_paid" class="input" style="margin-top:8px" type="number" inputmode="numeric" data-draft="paidNow" value="${esc(d.paidNow ?? '')}" placeholder="${opts.length ? 'או סכום אחר' : 'הסכום ששילם'}"></div>
+    <div class="field"><label>איך שילם</label>${chips('note', PAY_WAYS, d.note)}</div>
+    <div class="field"><label for="w_day">תאריך התשלום</label><input id="w_day" class="input" type="date" data-draft="day" value="${esc(d.day || today())}"></div>
+    ${sumBox(price, before + now, left, over ? 'הסכום ששילם גדול מהמחיר.' : '')}
+    ${collectField(c, d, left, !!release)}
     <div class="two">
       <div class="field"><label for="w_block">יום החסימה</label><input id="w_block" class="input" type="date" data-draft="blocked_on" value="${esc(d.blocked_on || '')}"></div>
       <div class="field"><label for="w_days">ימים עד שחרור</label><input id="w_days" class="input" type="number" inputmode="numeric" data-draft="days" value="${esc(d.days ?? '')}"></div>
     </div>
     <p class="hint" data-live="rel">${release ? 'צפי שחרור: <b>' + fmtDay(release, true) + '</b>' : 'בלי יום חסימה אין צפי שחרור. אפשר להוסיף אחר כך.'}</p>
-    <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveWin" data-id="${c.id}" ${!d.amount ? 'disabled' : ''}>סגירת העסקה</button></div>`;
+    <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveWin" data-id="${c.id}" ${canSave ? '' : 'disabled'}>${
+      !price ? 'כתוב מחיר' : !now ? 'כתוב כמה שילם' : over ? 'הסכום גדול מהמחיר' : 'העברה ללקוחות'
+    }</button></div>`;
+}
+
+// A price offered to an inquiry. He stays an inquiry until he pays.
+export function quoteSheet(c, d) {
+  return `<div class="grab"></div>
+    <div class="sheet-h"><h3>הצעת מחיר</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
+    <div class="sub" style="color:var(--muted)">${who(c)}${c.problem ? ', ' + esc(c.problem) : ''}</div>
+    <div class="field"><label for="q_amount">המחיר שהצעת ₪</label><input id="q_amount" class="input big" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount ?? '')}"></div>
+    <div class="field"><label>מתי להזכיר לך לחזור אליו</label>${chipsKV('fu', [['tmr', 'מחר בבוקר'], ['3d', 'בעוד 3 ימים'], ['none', 'בלי תזכורת']], d.fu)}</div>
+    <p class="hint">הוא נשאר בפניות עם המחיר הזה. כשהוא משלם, לוחצים "שילם: העברה ללקוחות" והמחיר כבר ממולא.</p>
+    <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveQuote" data-id="${c.id}" ${+d.amount > 0 ? '' : 'disabled'}>שמירת הצעת המחיר</button></div>`;
 }
 
 export function loseSheet(c) {
@@ -632,31 +791,40 @@ export function loseSheet(c) {
     <p class="hint">הסיבות מצטברות במסך המספרים, כדי שתראה מה מפיל עסקאות.</p>`;
 }
 
-// One sheet for both cases: a deal with no price yet gets the price and what was paid so far
-// together; a priced deal just records the next payment. The totals update while typing.
+// One sheet for payments and price: a client with no price gets the price and what was
+// paid so far together; "שינוי מחיר" fixes the price; otherwise it records the next payment.
+// The totals and the "when to collect the rest" choice update while typing.
 export function paySheet(c, d) {
   const needPrice = !!d.needPrice;
+  const hadPrice = +c.amount > 0;
   const price = needPrice ? +d.price || 0 : +c.amount || 0;
   const before = paid(c);
   const now = +d.amount || 0;
   const left = Math.max(0, price - before - now);
-  const canSave = needPrice ? price > 0 : now > 0;
-  const sum = price
-    ? `<div class="card" data-live="sum"><dl class="kv"><dt>מחיר</dt><dd>${money(price)}</dd><dt>שולם</dt><dd>${money(before + now)}</dd><dt>נשאר לשלם</dt><dd><b>${money(left)}</b></dd></dl></div>`
-    : '<div class="card" data-live="sum"><p class="hint" style="margin:0">כתוב את המחיר, ותראה כאן כמה נשאר לשלם.</p></div>';
+  const over = price > 0 && before + now > price;
+  const canSave = (needPrice ? price > 0 : now > 0 || d.whenOnly) && !over;
+  const warn = over
+    ? needPrice
+      ? `המחיר נמוך ממה ששולם (${money(before + now)}).`
+      : `זה יותר ממה שנשאר לגבות (${money(Math.max(0, price - before))}). אם המחיר השתנה, לחץ "שינוי מחיר" קודם.`
+    : '';
+  const title = d.whenOnly ? 'מתי לגבות' : needPrice ? (hadPrice ? 'שינוי מחיר' : 'מחיר ותשלום') : 'קיבלתי תשלום';
+  const amountLabel = needPrice ? (hadPrice ? 'תשלום חדש עכשיו ₪ (לא חובה)' : 'כמה שילם עד עכשיו ₪') : 'כמה שילם עכשיו ₪';
   return `<div class="grab"></div>
-    <div class="sheet-h"><h3>${needPrice ? 'מחיר ותשלום' : 'קיבלתי תשלום'}</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
+    <div class="sheet-h"><h3>${title}</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
     <div class="sub" style="color:var(--muted)">${who(c)}${c.problem ? ', ' + esc(c.problem) : ''}</div>
     ${needPrice ? `<div class="field"><label for="p_price">מחיר העסקה ₪</label><input id="p_price" class="input big" type="number" inputmode="numeric" data-draft="price" value="${esc(d.price ?? '')}"></div>` : ''}
-    <div class="field"><label for="p_amount">${needPrice ? 'כמה שילם עד עכשיו ₪' : 'כמה שילם עכשיו ₪'}</label><input id="p_amount" class="input${needPrice ? '' : ' big'}" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount ?? '')}"${needPrice ? ' placeholder="ריק אם עוד לא שילם"' : ''}></div>
-    <div class="field"><label for="p_day">תאריך התשלום</label><input id="p_day" class="input" type="date" data-draft="day" value="${esc(d.day || today())}"></div>
-    <div class="field"><label>איך שילם</label>${chips('note', ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'], d.note)}</div>
-    ${sum}
-    <div class="sticky-save" data-live="save"><button class="btn primary" data-act="savePay" data-id="${c.id}" ${canSave ? '' : 'disabled'}>${needPrice ? 'שמירה' : 'רישום התשלום'}</button></div>`;
+    ${d.whenOnly ? '' : `<div class="field"><label for="p_amount">${amountLabel}</label><input id="p_amount" class="input${needPrice ? '' : ' big'}" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount ?? '')}"${needPrice ? ' placeholder="ריק אם לא שילם"' : ''}></div>
+    <div class="field"><label>איך שילם</label>${chips('note', PAY_WAYS, d.note)}</div>
+    <div class="field"><label for="p_day">תאריך התשלום</label><input id="p_day" class="input" type="date" data-draft="day" value="${esc(d.day || today())}"></div>`}
+    ${sumBox(price, before + now, left, warn)}
+    ${collectField(c, d, left, !!(c.release || c.released_on))}
+    <div class="sticky-save" data-live="save"><button class="btn primary" data-act="savePay" data-id="${c.id}" ${canSave ? '' : 'disabled'}>${d.whenOnly ? 'שמירה' : needPrice ? 'שמירה' : 'רישום התשלום'}</button></div>`;
 }
 
 export function editSheet(c, d) {
   const won = isWon(c);
+  const low = won && +d.amount > 0 && +d.amount < paid(c);
   return `<div class="grab"></div>
     <div class="sheet-h"><h3>עריכת פרטים</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
     <div class="field"><label for="e_name">שם</label><input id="e_name" class="input" data-draft="name" value="${esc(d.name || '')}"></div>
@@ -664,14 +832,19 @@ export function editSheet(c, d) {
     <div class="field"><label>מה הבעיה</label>${chips('problem', PROBLEMS, d.problem)}</div>
     <div class="field"><label>מאיפה הגיע</label>${chips('source', SOURCES, d.source)}</div>
     <div class="field"><label>פנה דרך</label>${chips('channel', CHANNELS, d.channel)}</div>
-    <div class="field"><label for="e_amount">מחיר ₪</label><input id="e_amount" class="input" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount || '')}"></div>
+    <div class="field"><label for="e_amount">${won ? 'מחיר העסקה ₪' : 'הצעת מחיר ₪'}</label><input id="e_amount" class="input" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount || '')}"></div>
+    <div data-live="warn">${low ? `<div class="warnbox">המחיר נמוך ממה שכבר שולם (${money(paid(c))}). אם נרשם תשלום בטעות, מחק אותו בכרטיס.</div>` : ''}</div>
     ${won ? `<div class="two">
       <div class="field"><label for="e_block">יום החסימה</label><input id="e_block" class="input" type="date" data-draft="blocked_on" value="${esc(d.blocked_on || '')}"></div>
       <div class="field"><label for="e_rel">צפי שחרור</label><input id="e_rel" class="input" type="date" data-draft="release" value="${esc(d.release || '')}"></div>
     </div>
-    <div class="field"><label for="e_released">שוחרר בפועל</label><input id="e_released" class="input" type="date" data-draft="released_on" value="${esc(d.released_on || '')}"></div>` : ''}
+    <div class="two">
+      <div class="field"><label for="e_released">שוחרר בפועל</label><input id="e_released" class="input" type="date" data-draft="released_on" value="${esc(d.released_on || '')}"></div>
+      <div class="field"><label for="e_collect">לגבות את היתרה ב</label><input id="e_collect" class="input" type="date" data-draft="collect_on" value="${esc(d.collect_on || '')}"></div>
+    </div>
+    <p class="hint">בלי יום לגבייה, היתרה נגבית בשחרור.</p>` : ''}
     <div class="field"><label for="e_entered">מתי פנה</label><input id="e_entered" class="input" type="datetime-local" data-draft="entered_local" value="${esc(d.entered_local || '')}"></div>
-    <div class="sticky-save"><button class="btn primary" data-act="saveEdit" data-id="${c.id}">שמירת השינויים</button></div>`;
+    <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveEdit" data-id="${c.id}" ${low ? 'disabled' : ''}>שמירת השינויים</button></div>`;
 }
 
 export function waSheet(c, templates) {
@@ -720,5 +893,5 @@ export function settingsSheet(d) {
       <div class="actions"><button class="btn" data-act="csv">ייצוא לאקסל</button></div>
       <input type="file" id="restoreFile" accept=".json,application/json" hidden>
     </div>
-    <p class="note" style="text-align:center">מנהל השחרורים 4${state.cfg.demo ? ', מצב הדגמה (שום דבר לא נשמר)' : ''}</p>`;
+    <p class="note" style="text-align:center">מנהל השחרורים, גרסה ${VERSION}${state.cfg.demo ? ', מצב הדגמה (שום דבר לא נשמר)' : ''}</p>`;
 }

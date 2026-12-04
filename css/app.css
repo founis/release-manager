@@ -309,6 +309,24 @@ table.t td.n, table.t th.n { text-align: left; }
 .btn.ghost { background: transparent; }
 .btn:active { filter: brightness(.95); }
 .btn[disabled] { opacity: .45; }
+/* The money of one client: deal, paid, left to collect. The one block a client card opens with. */
+.mbox { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px 16px; margin-top: 12px; }
+.mbox.due { border-color: #f1b4b7; box-shadow: inset -3px 0 0 var(--late); }
+.mb3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.mb3 > div { min-width: 0; }
+.mb3 span { display: block; font-size: 12.5px; color: var(--muted); }
+.mb3 b { display: block; font-size: 19px; font-weight: 600; line-height: 1.25; white-space: nowrap; }
+.mb3 .rest b { font-size: 23px; font-weight: 700; color: var(--signal-ink); }
+.mbox.due .mb3 .rest b { color: var(--late); }
+.mbox.paid .mb3 .rest b { color: var(--ok); }
+.paybar { height: 8px; border-radius: 4px; background: #e6ebf2; margin-top: 12px; overflow: hidden; }
+.paybar i { display: block; height: 100%; border-radius: 4px; background: var(--ok); }
+.mb-when { margin: 8px 0 0; font-size: 14px; }
+.mb-foot { display: flex; gap: 18px; margin-top: 10px; font-size: 13.5px; }
+.mbox.none { background: var(--warm-bg); border-color: #f3d9a8; }
+.mb-say b { display: block; font-size: 16px; color: var(--warm); }
+.mb-say span { font-size: 14px; color: var(--ink); }
+.pill.warn:not(.on) { background: var(--warm-bg); border-color: #f3d9a8; color: var(--warm); font-weight: 500; }
 .stagebar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 12px; }
 .stagebar button { padding: 9px 4px; border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--line); font-size: 13px; font-weight: 500; color: var(--muted); }
 .stagebar button.on { background: var(--signal-bg); border-color: var(--signal); color: var(--signal-ink); font-weight: 600; }

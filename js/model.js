@@ -2,7 +2,9 @@
 // from the first message until the account is released and fully paid.
 import { today, daysBetween, daysUntil, dayOf, minutesSince, addDays, nowIso, uid } from './util.js';
 
-export const STAGES = { new: 'חדשה', talking: 'בשיחה', quoted: 'הצעת מחיר', won: 'נסגר', lost: 'לא נסגר' };
+// Two kinds of record: an inquiry (new, talking, quoted, lost) and a client. An inquiry
+// becomes a client only when he pays; the stored value stays 'won'.
+export const STAGES = { new: 'חדשה', talking: 'בשיחה', quoted: 'הצעת מחיר', won: 'לקוח', lost: 'לא נסגר' };
 export const OPEN_STAGES = ['new', 'talking', 'quoted'];
 
 // Source and channel use the same wording as the leads-and-closings Google Sheet.
@@ -56,15 +58,20 @@ export function payState(c) {
   return owed(c) > 0 ? 'partial' : 'paid';
 }
 
-// What is left becomes due once the account is released. A release that is late is
-// shown as a late release, not as a debt.
+// The rest of the money is collected on the day he chose ("collect_on"), or by default
+// once the account is released. A release that is late is shown as a late release, not as a debt.
 export function owedDueDay(c) {
   if (owed(c) <= 0) return null;
-  return c.released_on || null;
+  return c.collect_on || c.released_on || null;
 }
+// Due today or earlier: shown on Today, in the badge and in "לגבות עכשיו".
+export const isDue = (c) => {
+  const d = owedDueDay(c);
+  return !!d && d <= today();
+};
 export function owedDays(c) {
   const d = owedDueDay(c);
-  return d ? Math.max(0, daysBetween(d, today())) : 0;
+  return d && d <= today() ? daysBetween(d, today()) : 0;
 }
 
 export function releaseFrom(blockedOn, days) {
@@ -127,7 +134,7 @@ export function setStage(c, stage, extra = {}) {
     c.lost_reason = '';
     c.followup_at = null;
     Object.assign(c, extra);
-    addLog(c, 'נסגרה עסקה' + (c.amount ? ' על ₪' + (+c.amount).toLocaleString('he-IL') : ''));
+    addLog(c, 'עבר ללקוחות' + (c.amount ? ', עסקה של ₪' + (+c.amount).toLocaleString('he-IL') : ''));
   } else if (stage === 'lost') {
     c.lost_at = at;
     c.lost_reason = extra.lost_reason || '';
@@ -143,6 +150,39 @@ export function setStage(c, stage, extra = {}) {
 export function addPayment(c, amount, day = today(), note = '') {
   c.payments = [...(c.payments || []), { id: uid(), day, amount: +amount, note }];
   addLog(c, 'התקבל תשלום של ₪' + (+amount).toLocaleString('he-IL') + (note ? ' (' + note + ')' : ''));
+  if (isWon(c) && owed(c) === 0) c.collect_on = null;
+}
+
+// An inquiry becomes a client when he pays: the price and the first payment are saved together.
+export function makeClient(c, { amount, paidNow, day, note, blocked_on, release, collect_on }) {
+  setStage(c, 'won', { amount: +amount, blocked_on: blocked_on || null, release: release || null });
+  addPayment(c, +paidNow, day || today(), note || '');
+  setCollect(c, collect_on);
+}
+
+// When to collect what is left: a day, or null for "when the account is released".
+export function setCollect(c, day) {
+  const next = owed(c) > 0 ? day || null : null;
+  if ((c.collect_on || null) === next) return;
+  c.collect_on = next;
+  if (owed(c) > 0) addLog(c, next ? 'לגבות את היתרה ב־' + next.split('-').reverse().slice(0, 2).map(Number).join('.') : 'לגבות את היתרה בשחרור');
+}
+
+// A client recorded by mistake goes back to the inquiries. Only possible with no payments,
+// because a client is someone who paid.
+export function backToLeads(c) {
+  c.stage = +c.amount > 0 ? 'quoted' : 'talking';
+  c.closed_at = null;
+  c.collect_on = null;
+  addLog(c, 'הוחזר לפניות');
+}
+
+// Clients brought in from a sheet have a block day but no expected release: compute it.
+export function fillRelease(c, days) {
+  if (c.release || c.released_on || !c.blocked_on) return false;
+  c.release = releaseFrom(c.blocked_on, days);
+  addLog(c, 'חושב צפי שחרור לפי יום החסימה: ' + c.release.split('-').reverse().slice(0, 2).map(Number).join('.'));
+  return true;
 }
 
 export function markReleased(c, day = today()) {
