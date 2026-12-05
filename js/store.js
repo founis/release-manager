@@ -20,6 +20,7 @@ const DEFAULT_CFG = {
   pin: null,
   prices: {}, // usual price per problem type (older versions; the products list replaces it)
   products: [], // what he sells: name, price, VAT, advance, time and terms, typed in the settings
+  productsAt: '', // when the products list last changed; the newest list wins between devices
   legacyCloudDone: false,
   demo: false,
 };
@@ -32,6 +33,8 @@ const emit = () => listeners.forEach((fn) => fn());
 
 let pushHook = null; // set by the cloud module
 export const setPushHook = (fn) => (pushHook = fn);
+let productsHook = null; // set by the cloud module
+export const setProductsHook = (fn) => (productsHook = fn);
 
 function read(key) {
   try {
@@ -113,6 +116,12 @@ export function setCfg(patch) {
   saveCfg();
 }
 
+// Every change to the products list goes through here: stamp it, save it, send it to the cloud.
+export function setProducts(list) {
+  setCfg({ products: list, productsAt: nowIso() });
+  if (productsHook && !state.cfg.demo) productsHook();
+}
+
 export function backupJson() {
   return JSON.stringify({ app: 'release-manager', version: 4, at: nowIso(), cases: state.cases, products: state.cfg.products || [] }, null, 1);
 }
@@ -132,7 +141,7 @@ export function importJson(text) {
   if (Array.isArray(data.products) && data.products.length) {
     const have = state.cfg.products || [];
     const extra = data.products.filter((p) => p && p.id && !have.some((h) => h.id === p.id || h.name === p.name));
-    if (extra.length) setCfg({ products: [...have, ...extra] });
+    if (extra.length) setProducts([...have, ...extra]);
   }
   const cases = incoming.map((x) => (x.stage ? x : fromLegacy(x)));
   const stamp = (c) => Date.parse(c && c.updated_at) || 0;

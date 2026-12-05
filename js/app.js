@@ -1,6 +1,6 @@
 // The controller: which screen is shown, what each tap does, timers and sync.
 import { $, $$, esc, today, nowIso, normPhone, waNumber, telHref, money, fmtMoment, fmtDay, dayOf, addDays } from './util.js';
-import { state, load, loadDemo, onChange, commit, remove, byId, visible, setCfg, backupJson, importJson, refresh } from './store.js';
+import { state, load, loadDemo, onChange, commit, remove, byId, visible, setCfg, setProducts, backupJson, importJson, refresh } from './store.js';
 import { cloud, configured, pull, connect, connectLink, readConnectCode, signIn, signOut } from './cloud.js';
 import * as M from './model.js';
 import * as V from './views.js';
@@ -606,14 +606,14 @@ const actions = {
     const i = list.findIndex((x) => x.id === p.id);
     if (i < 0) list.push(p);
     else list[i] = p;
-    setCfg({ products: list });
+    setProducts(list);
     openSheet('settings', null, { email: state.cfg.session?.email || '' });
     toast('המוצר נשמר');
   },
   delProduct() {
     const d = sheet.draft;
     if (!d.id || !confirm('למחוק את המוצר ' + (d.name || '') + '? לקוחות והצעות שכבר נשמרו איתו לא משתנים.')) return;
-    setCfg({ products: products().filter((x) => x.id !== d.id) });
+    setProducts(products().filter((x) => x.id !== d.id));
     openSheet('settings', null, { email: state.cfg.session?.email || '' });
     toast('המוצר נמחק');
   },

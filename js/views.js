@@ -13,7 +13,7 @@ import {
 } from './model.js';
 import { products, productOf, productOptions, amounts, firstPay } from './products.js';
 
-export const VERSION = '4.3.7';
+export const VERSION = '4.3.8';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');

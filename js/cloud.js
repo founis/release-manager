@@ -1,8 +1,9 @@
 // Cloud sync with the business's own database (Supabase, table "cases").
 // Each case is stored whole; the newest edit wins. Deletions are kept as a flag so
 // another device cannot bring a deleted case back.
-import { state, setCfg, replaceAll, refresh, setPushHook } from './store.js';
+import { state, setCfg, replaceAll, refresh, setPushHook, setProductsHook } from './store.js';
 import { fromLegacy } from './model.js';
+import { nowIso } from './util.js';
 
 export const cloud = { status: 'off', error: '' };
 
@@ -162,6 +163,12 @@ export async function pull() {
 
     // 3. Local-only and newer cases go up. If this fails they stay newer here and go next time.
     await upsert(toSend);
+    // 4. The products list, on its own: if it fails, the cases are still synced.
+    try {
+      await syncProducts();
+    } catch {
+      // stays on this device; the next sync tries again
+    }
     if (legacy) setCfg({ legacyCloudDone: true });
     setCfg({ lastSync: new Date().toISOString() });
     setStatus('ok');
@@ -173,6 +180,70 @@ export async function pull() {
     pulling = false;
   }
 }
+
+// ---------- Products (table "settings", row "products") ----------
+// The whole list travels as one value and the newest list wins, so a deleted product
+// stays deleted. A device that never changed its list has no stamp, and an empty list
+// without a stamp never goes up: a new phone cannot wipe the list.
+
+const PRODUCTS_ROW = 'products';
+const listOf = (row) => (row && row.data && Array.isArray(row.data.products) ? row.data.products : []);
+
+async function upsertProducts() {
+  if (!state.cfg.productsAt) setCfg({ productsAt: nowIso() });
+  const res = await fetch(base() + '/rest/v1/settings', {
+    method: 'POST',
+    headers: await headers({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
+    body: JSON.stringify([{ id: PRODUCTS_ROW, data: { products: state.cfg.products || [] }, updated_at: state.cfg.productsAt }]),
+  });
+  if (res.status === 401 || res.status === 403) throw Object.assign(new Error('login'), { login: true });
+  if (!res.ok) throw new Error('שמירת המוצרים בענן נכשלה (' + res.status + ')');
+}
+
+function takeCloudList(row) {
+  setCfg({ products: listOf(row), productsAt: row.updated_at });
+  refresh();
+}
+
+async function syncProducts() {
+  const res = await fetch(base() + '/rest/v1/settings?select=id,data,updated_at&id=eq.' + PRODUCTS_ROW, { headers: await headers() });
+  if (!res.ok) return; // no table or no access yet: the list stays on this device
+  const row = (await res.json())[0];
+  const mine = state.cfg.products || [];
+  const at = Date.parse(state.cfg.productsAt) || 0;
+  if (!row) {
+    if (at || mine.length) await upsertProducts();
+    return;
+  }
+  const cloudAt = Date.parse(row.updated_at) || 0;
+  if (!at) {
+    // First sync on this device. Products typed here before syncing join the cloud list.
+    const theirs = listOf(row);
+    const extra = mine.filter((p) => p && p.id && !theirs.some((t) => t.id === p.id || t.name === p.name));
+    if (!extra.length) return takeCloudList(row);
+    setCfg({ products: [...theirs, ...extra], productsAt: nowIso() });
+    refresh();
+    await upsertProducts();
+    return;
+  }
+  if (cloudAt > at) return takeCloudList(row);
+  if (at > cloudAt) await upsertProducts();
+}
+
+let productsTimer = null;
+setProductsHook(() => {
+  if (!configured()) return;
+  clearTimeout(productsTimer);
+  productsTimer = setTimeout(async () => {
+    try {
+      await upsertProducts();
+      setStatus('ok');
+    } catch (e) {
+      // Not lost: the list here is newer, so the next sync sends it again.
+      setStatus(e.login ? 'login' : 'err', e.message);
+    }
+  }, 400);
+});
 
 // The old version kept customers in the "clients" table. They are read once and
 // carried over; the old table itself is left untouched. Clients that were deleted
