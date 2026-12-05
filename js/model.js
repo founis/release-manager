@@ -13,6 +13,8 @@ export const SOURCES = ['גוגל', 'פייסבוק / אינסטגרם', 'טיק
 export const CHANNELS = ['וואטסאפ', 'שיחה', 'טופס באתר', 'אחר'];
 export const PROBLEMS = ['וואטסאפ נחסם', 'וואטסאפ נפרץ', 'פייסבוק', 'אינסטגרם', 'עמוד עסקי', 'גוגל / ג׳ימייל', 'אחר'];
 export const LOST_REASONS = ['יקר לו', 'לא ענה', 'הסתדר לבד', 'הלך למתחרה', 'לא רלוונטי', 'אחר'];
+// Reasons to really delete an inquiry. Anything else is "לא נסגר", which keeps it in the numbers.
+export const DROP_REASONS = ['ספאם או פרסומת', 'כפול, כבר קיים', 'טעות או בדיקה'];
 
 export function newCase(fields = {}) {
   const at = nowIso();
@@ -106,6 +108,9 @@ export function leadHeat(c, alertMin, now = Date.now()) {
 export const followupDue = (c, now = Date.now()) =>
   isOpen(c) && c.stage !== 'new' && c.followup_at && new Date(c.followup_at).getTime() <= now;
 
+// An inquiry in progress with no next step: nobody will remind him about it, so it gets lost.
+export const needsNext = (c) => isOpen(c) && c.stage !== 'new' && !c.followup_at;
+
 export function addLog(c, text, at = nowIso()) {
   c.log = [{ at, text }, ...(c.log || [])].slice(0, 200);
 }
@@ -171,6 +176,8 @@ export function paidEdit(c, d) {
 // An inquiry becomes a client when he pays: the price and the first payment are saved together.
 export function makeClient(c, { amount, paidNow, day, note, blocked_on, release, collect_on }) {
   setStage(c, 'won', { amount: +amount, blocked_on: blocked_on || null, release: release || null });
+  // He became a client on the day he paid: an old inquiry that paid last month counts in last month.
+  if (day && day < today()) c.closed_at = new Date(day + 'T12:00:00').toISOString();
   addPayment(c, +paidNow, day || today(), note || '');
   setCollect(c, collect_on);
 }

@@ -11,6 +11,9 @@ import { products, productById, productOf, productFor, amounts, firstPay, snapsh
 
 const ui = { tab: 'today', leads: 'open', clients: 'process', numbers: 'month', q: '' };
 let sheet = null; // { kind, id, draft }
+// The quick tidy of inquiries with no next step. Kept apart from the sheet, so opening the
+// client form from it and coming back keeps the place, the skips and the undo list.
+let tidy = null; // { ids, skip, history, counts, front, pending, lockUntil }
 
 // ---------- Rendering ----------
 
@@ -81,6 +84,9 @@ function sheetHtml() {
     case 'wa': return V.waSheet(c, waTemplates(c));
     case 'settings': return V.settingsSheet(d);
     case 'product': return V.productSheet(d);
+    case 'drop': return c && !c.deleted ? V.dropSheet(c) : null;
+    case 'trash': return V.trashSheet();
+    case 'tidy': return V.tidySheet(tidyCurrent(), tidyInfo());
   }
   return null;
 }
@@ -117,6 +123,7 @@ function openSheet(kind, id = null, draft = {}) {
 }
 
 function closeSheet() {
+  if (tidy) tidy.pending = null;
   sheet = null;
   $('#sheet').classList.remove('open');
   $('#sheetBack').classList.remove('open');
@@ -177,6 +184,7 @@ function waTemplates(c) {
       { label: 'מענה ראשון', text: `היי${n}, ראיתי את הפנייה שלך לגבי ${about}. אפשר לדבר עכשיו כמה דקות?` },
       { label: 'לא הצלחתי להשיג', text: `היי${n}, ניסיתי להתקשר אליך לגבי ${about}. מתי נוח לך שנדבר?` },
       { label: 'מעקב אחרי הצעת מחיר', text: `היי${n}, רציתי לבדוק אם נשארו שאלות לגבי ההצעה. אפשר להתחיל כבר היום.` },
+      { label: 'פנייה ישנה: עדיין צריך?', text: `היי${n}, פנית אלינו לפני כמה זמן לגבי ${about}. עדיין צריך עזרה? אשמח לעזור.` },
     ];
   }
   return [
@@ -213,6 +221,8 @@ function followupTime(k) {
   }
   if (k === 'tmr') d.setDate(d.getDate() + 1);
   if (k === '3d') d.setDate(d.getDate() + 3);
+  if (k === '7d') d.setDate(d.getDate() + 7);
+  if (k === '14d') d.setDate(d.getDate() + 14);
   d.setHours(9, 0, 0, 0);
   return d.toISOString();
 }
@@ -305,6 +315,56 @@ function priceFromProduct(g) {
   if (win) d.paidNow = String(firstPay(p, d.vat === '1', total));
 }
 
+// ---------- Quick tidy ----------
+
+// The inquiry shown now: the one just brought back by "ביטול" first, then the list as it
+// was when the tidy started (newest first), skipping what was decided or skipped.
+function tidyOk(id) {
+  const c = byId(id);
+  return c && !c.deleted && M.needsNext(c) && !tidy.skip.has(id) ? c : null;
+}
+function tidyCurrent() {
+  if (!tidy) return null;
+  if (tidy.front) {
+    const c = tidyOk(tidy.front);
+    if (c) return c;
+    tidy.front = null;
+  }
+  for (const id of tidy.ids) {
+    const c = tidyOk(id);
+    if (c) return c;
+  }
+  return null;
+}
+function tidyInfo() {
+  const left = tidy.ids.filter((id) => tidyOk(id)).length;
+  const skipped = tidy.ids.filter((id) => tidy.skip.has(id) && byId(id) && M.needsNext(byId(id))).length;
+  // How many reminders already fall on each day, so a whole batch does not land on one morning.
+  const fuOn = {};
+  for (const c of visible()) if (M.isOpen(c) && c.followup_at) fuOn[dayOf(c.followup_at)] = (fuOn[dayOf(c.followup_at)] || 0) + 1;
+  const last = tidy.history[tidy.history.length - 1];
+  return { start: tidy.ids.length, left, skipped, counts: tidy.counts, fuOn, last: last ? last.text : '' };
+}
+function startTidy() {
+  const ids = visible()
+    .filter(M.needsNext)
+    .sort((a, b) => (b.entered_at || '').localeCompare(a.entered_at || ''))
+    .map((c) => c.id);
+  tidy = { ids, skip: new Set(), history: [], counts: { fu: 0, lost: 0, won: 0, drop: 0 }, front: null, pending: null, lockUntil: 0 };
+}
+// After each decision the next card appears; taps for a moment after that are ignored, so a
+// double tap cannot decide the next inquiry before it was read.
+function tidyNext(entry) {
+  if (entry) {
+    tidy.history.push(entry);
+    if (entry.kind !== 'skip') tidy.counts[entry.kind]++;
+  }
+  tidy.lockUntil = Date.now() + 600;
+  openSheet('tidy');
+}
+const firstName = (c) => (c.name || fmtPhoneShort(c.phone) || 'ללא שם').trim().split(/\s+/)[0];
+const fmtPhoneShort = (p) => (p || '').replace(/\D/g, '').slice(-4);
+
 const actions = {
   tab(el) {
     ui.tab = el.dataset.tab;
@@ -326,7 +386,14 @@ const actions = {
   open(el) {
     openSheet('case', el.dataset.id);
   },
-  close: () => closeSheet(),
+  close() {
+    // The client form opened from the tidy goes back to the tidy, not out of it.
+    if (sheet && sheet.kind === 'win' && tidy && tidy.pending) {
+      tidy.pending = null;
+      return openSheet('tidy');
+    }
+    closeSheet();
+  },
   settings: () => openSheet('settings', null, { email: state.cfg.session?.email || '' }),
   newLead: () => openSheet('new', null, { state: 'פנייה חדשה, עוד לא דיברנו' }),
 
@@ -359,6 +426,7 @@ const actions = {
   },
   quote(el) {
     const c = byId(el.dataset.id);
+    if (tidy) tidy.pending = null;
     // From the client form, the price already typed there carries over.
     const from = sheet && sheet.kind === 'win' ? sheet.draft : null;
     const typed = from && +from.amount > 0 ? from.amount : '';
@@ -434,8 +502,15 @@ const actions = {
       blocked_on: d.blocked_on || null, release: M.releaseFrom(d.blocked_on, d.days), collect_on: d.collect || null,
     });
     commit(c);
+    const said = M.owed(c) > 0 ? 'עבר ללקוחות. נשאר לגבות ' + money(M.owed(c)) : 'עבר ללקוחות. שולם במלואו';
+    if (tidy && tidy.pending && tidy.pending.id === c.id) {
+      const before = tidy.pending.before;
+      tidy.pending = null;
+      tidyNext({ id: c.id, before, kind: 'won', text: firstName(c) + ': עבר ללקוחות' });
+      return toast(said);
+    }
     openSheet('case', c.id);
-    toast(M.owed(c) > 0 ? 'עבר ללקוחות. נשאר לגבות ' + money(M.owed(c)) : 'עבר ללקוחות. שולם במלואו');
+    toast(said);
   },
   unwin(el) {
     const c = byId(el.dataset.id);
@@ -553,10 +628,109 @@ const actions = {
   },
   delete(el) {
     const c = byId(el.dataset.id);
-    if (!confirm('למחוק את ' + (c.name || c.phone || 'הרשומה') + '?')) return;
+    // An open inquiry: spam, a duplicate or a test is deleted; anything else is "לא נסגר".
+    if (M.isOpen(c)) return openSheet('drop', c.id);
+    if (!confirm('למחוק את ' + (c.name || c.phone || 'הרשומה') + '? אפשר להחזיר אחר כך מ"נמחקו לאחרונה".')) return;
+    c.deleted_at = nowIso();
+    M.addLog(c, 'נמחק');
     remove(c);
     closeSheet();
-    toast('נמחק', { label: 'ביטול', run: () => { c.deleted = false; commit(c); } });
+    toast('נמחק', { label: 'ביטול', run: () => actions.undelete({ dataset: { id: c.id } }) });
+  },
+  saveDrop(el) {
+    const c = byId(el.dataset.id);
+    c.deleted_reason = el.dataset.v;
+    c.deleted_at = nowIso();
+    M.addLog(c, 'נמחק: ' + el.dataset.v);
+    remove(c);
+    closeSheet();
+    toast('נמחק', { label: 'ביטול', run: () => actions.undelete({ dataset: { id: c.id } }) });
+  },
+  trash: () => openSheet('trash'),
+  undelete(el) {
+    const c = byId(el.dataset.id);
+    if (!c || !c.deleted) return;
+    c.deleted = false;
+    c.deleted_reason = '';
+    c.deleted_at = null;
+    M.addLog(c, 'הוחזר אחרי מחיקה');
+    commit(c);
+    if (sheet && sheet.kind === 'trash') renderSheet();
+    toast('הוחזר', { label: 'לפתוח', run: () => openSheet('case', c.id) });
+  },
+
+  tidy() {
+    // Coming back to an unfinished tidy keeps its place; otherwise a new one starts.
+    if (!tidy || !tidyCurrent()) startTidy();
+    tidy.pending = null;
+    openSheet('tidy');
+  },
+  tidyAgain() {
+    tidy.skip.clear();
+    tidy.lockUntil = Date.now() + 600;
+    openSheet('tidy');
+  },
+  tidyDo(el) {
+    if (!tidy || Date.now() < tidy.lockUntil) return;
+    const c = tidyCurrent();
+    // Only the inquiry on the screen is decided, never the next one.
+    if (!c || c.id !== el.dataset.id) return;
+    const k = el.dataset.k;
+    const v = el.dataset.v;
+    const before = JSON.stringify(c);
+    const name = firstName(c);
+    if (k === 'skip') return tidyNext((tidy.skip.add(c.id), { id: c.id, kind: 'skip', text: 'דילגת על ' + name }));
+    if (k === 'fu') {
+      c.followup_at = followupTime(v);
+      M.addLog(c, 'תזכורת לחזור: ' + fmtMoment(c.followup_at));
+      commit(c);
+      return tidyNext({ id: c.id, before, kind: 'fu', text: name + ': לחזור ' + fmtMoment(c.followup_at) });
+    }
+    if (k === 'lost') {
+      M.setStage(c, 'lost', { lost_reason: v });
+      commit(c);
+      return tidyNext({ id: c.id, before, kind: 'lost', text: name + ': לא נסגר, ' + v });
+    }
+    if (k === 'drop') {
+      c.deleted_reason = v;
+      c.deleted_at = nowIso();
+      M.addLog(c, 'נמחק: ' + v);
+      remove(c);
+      return tidyNext({ id: c.id, before, kind: 'drop', text: name + ': נמחק, ' + v });
+    }
+  },
+  tidyUndo() {
+    const h = tidy && tidy.history.pop();
+    if (!h) return;
+    if (h.kind === 'skip') tidy.skip.delete(h.id);
+    else {
+      // The whole record goes back as it was, including not deleted.
+      commit(JSON.parse(h.before));
+      tidy.counts[h.kind]--;
+    }
+    tidy.front = h.id;
+    tidy.lockUntil = Date.now() + 600;
+    openSheet('tidy');
+    toast('בוטל. ' + firstName(byId(h.id)) + ' חזר לרשימה');
+  },
+  tidyWin(el) {
+    if (!tidy || Date.now() < tidy.lockUntil) return;
+    const c = tidyCurrent();
+    if (!c || c.id !== el.dataset.id) return;
+    const before = JSON.stringify(c);
+    actions.win(el);
+    // An old inquiry was not blocked today: the block day stays empty until he types it.
+    sheet.draft.blocked_on = '';
+    tidy.pending = { id: c.id, before };
+    renderSheet();
+  },
+  tidyWa(el) {
+    const c = byId(el.dataset.id);
+    const t = waTemplates(c).find((x) => x.label.startsWith('פנייה ישנה'));
+    const num = waNumber(c.phone);
+    if (!num || !t) return toast('אין מספר טלפון');
+    window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(t.text), '_blank');
+    touch(c);
   },
 
   pick(el) {

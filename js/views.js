@@ -8,12 +8,12 @@ import {
   monthKey, monthName, addDays, minutesSince,
 } from './util.js';
 import {
-  STAGES, SOURCES, CHANNELS, PROBLEMS, LOST_REASONS, paid, owed, isOpen, isWon, inProcess, isDone,
-  owedDays, owedDueDay, isDue, track, leadHeat, followupDue, releaseFrom, paidEdit,
+  STAGES, SOURCES, CHANNELS, PROBLEMS, LOST_REASONS, DROP_REASONS, paid, owed, isOpen, isWon, inProcess, isDone,
+  owedDays, owedDueDay, isDue, track, leadHeat, followupDue, needsNext, releaseFrom, paidEdit,
 } from './model.js';
 import { products, productOf, productOptions, amounts, firstPay } from './products.js';
 
-export const VERSION = '4.3.9';
+export const VERSION = '4.4.0';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -166,12 +166,18 @@ export function todayData() {
   const won = all.filter(isWon);
   const noPrice = won.filter((c) => !(+c.amount > 0)).length;
   const noRelease = won.filter((c) => !c.release && !c.released_on);
-  return { waiting, followups, releases, collect, owedAll, noPrice, noRelease };
+  const noNext = all.filter(needsNext).length;
+  return { waiting, followups, releases, collect, owedAll, noPrice, noRelease, noNext };
 }
+
+// Inquiries with no next step, as one row that opens the quick tidy, one inquiry at a time.
+const tidyRow = (n) =>
+  `<button class="row" data-act="tidy"><div class="main"><div class="t">${n === 1 ? 'פנייה אחת בלי צעד הבא' : n + ' פניות בלי צעד הבא'}</div><div class="m">אין תזכורת לחזור ${n === 1 ? 'אליה' : 'אליהן'}. עוברים אחת אחת ומחליטים: לחזור, לא נסגר או שילם.</div></div><span class="tag amber">לסדר</span></button>`;
 
 // Missing details that hide money or releases. Shown on Today until they are filled in.
 function todoHtml(d) {
   const rows = [];
+  if (d.noNext) rows.push(tidyRow(d.noNext));
   if (d.noPrice)
     rows.push(`<button class="row" data-act="goto" data-tab="clients" data-k="clients" data-v="noprice"><div class="main"><div class="t">${d.noPrice === 1 ? 'לקוח אחד בלי מחיר' : d.noPrice + ' לקוחות בלי מחיר'}</div><div class="m">בלי מחיר לא רואים כמה הם חייבים</div></div><span class="tag amber">להשלים</span></button>`);
   const calc = d.noRelease.filter((c) => c.blocked_on).length;
@@ -275,13 +281,16 @@ export function leadsView(filter, q) {
     if (isOpen(c)) counts.open++;
   }
   const lateNew = all.some((c) => c.stage === 'new' && leadHeat(c, state.cfg.alertMin) === 'late');
+  const noNext = all.filter(needsNext).length;
+  const gone = state.cases.filter((c) => c.deleted).length;
   const filters =
     tally(
       'leads',
       [['open', 'פתוחות', counts.open], ['new', 'מחכות לתשובה', counts.new, lateNew], ['talking', 'בשיחה', counts.talking], ['quoted', 'הצעת מחיר', counts.quoted]],
       filter
     ) +
-    `<div class="tally-foot"><button class="pill ${filter === 'lost' ? 'on' : ''}" data-act="filter" data-k="leads" data-v="lost" aria-pressed="${filter === 'lost'}">לא נסגרו<span class="c">${counts.lost}</span></button></div>`;
+    `<div class="tally-foot">${gone ? `<button class="pill" data-act="trash">נמחקו לאחרונה<span class="c">${gone}</span></button>` : ''}<button class="pill ${filter === 'lost' ? 'on' : ''}" data-act="filter" data-k="leads" data-v="lost" aria-pressed="${filter === 'lost'}">לא נסגרו<span class="c">${counts.lost}</span></button></div>` +
+    (noNext && filter !== 'lost' && filter !== 'new' ? `<section class="sec"><div class="list">${tidyRow(noNext)}</div></section>` : '');
   let list = all.filter((c) => (filter === 'open' ? isOpen(c) : c.stage === filter));
   const rank = { new: 0, talking: 1, quoted: 1 };
   list.sort((a, b) => {
@@ -884,6 +893,83 @@ export function loseSheet(c) {
     <p class="hint">הסיבות מצטברות במסך המספרים, כדי שתראה מה מפיל עסקאות.</p>`;
 }
 
+// Deleting an inquiry asks why. Spam, a duplicate or a test is really deleted; any other
+// reason is "לא נסגר", so it leaves the open list but stays on record.
+export function dropSheet(c) {
+  return `<div class="grab"></div>
+    <div class="sheet-h"><h3>למה למחוק?</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
+    <div class="sub" style="color:var(--muted)">${who(c)}</div>
+    <div class="field"><label>למחוק</label><div class="chips">${DROP_REASONS.map((r) => `<button class="chip" data-act="saveDrop" data-id="${c.id}" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>
+    <div class="field"><label>או לא למחוק, אלא לסמן "לא נסגר"</label><div class="chips">${LOST_REASONS.map((r) => `<button class="chip" data-act="saveLose" data-id="${c.id}" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>
+    <p class="hint">"לא נסגר" מוציא אותו מהפניות הפתוחות, והוא נשמר ברשימה "לא נסגרו" עם הסיבה. בפניות שנרשמות באפליקציה הסיבות נספרות גם במסך המספרים.</p>`;
+}
+
+// Deleted records keep all their details and can be brought back.
+export function trashSheet() {
+  const at = (c) => c.deleted_at || c.updated_at || '';
+  const list = state.cases.filter((c) => c.deleted).sort((a, b) => at(b).localeCompare(at(a)));
+  const rows = list
+    .map(
+      (c) => `<div class="row">${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="m">${meta(isWon(c) ? 'לקוח' : 'פנייה', c.problem)}</div><div class="m">${esc('נמחק ' + ago(at(c)) + (c.deleted_reason ? ', ' + c.deleted_reason : ''))}</div></div>
+      <button class="btn" style="flex:none;padding-inline:16px" data-act="undelete" data-id="${c.id}">להחזיר</button></div>`
+    )
+    .join('');
+  return `<div class="grab"></div>
+    <div class="sheet-h"><h3>נמחקו לאחרונה</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
+    <p class="hint">כל מי שנמחק נשמר כאן עם כל הפרטים שלו. "להחזיר" מחזיר אותו בדיוק למקום שבו היה.</p>
+    ${rows ? `<div class="list sec" style="margin-top:8px">${rows}</div>` : '<div class="sec list empty">אין רשומות שנמחקו.</div>'}`;
+}
+
+// ---------- Quick tidy: open inquiries with no next step, one at a time ----------
+
+const TIDY_FU = [['tmr', 'מחר בבוקר', 1], ['3d', 'בעוד 3 ימים', 3], ['7d', 'בעוד שבוע', 7], ['14d', 'בעוד שבועיים', 14]];
+
+// t: { start, left, skipped, counts, last }. c: the inquiry shown now, or null when done.
+export function tidySheet(c, t) {
+  const close = `<button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button>`;
+  const undo = t.last ? `<div class="tidy-last"><span>${esc(t.last)}</span><button class="link" data-act="tidyUndo">ביטול</button></div>` : '';
+  if (!c) {
+    const k = t.counts;
+    const parts = [
+      k.fu && plural(k.fu, 'אחת עם תזכורת לחזור', 'עם תזכורת לחזור'),
+      k.lost && plural(k.lost, 'אחת לא נסגרה', 'לא נסגרו'),
+      k.won && plural(k.won, 'אחת עברה ללקוחות', 'עברו ללקוחות'),
+      k.drop && plural(k.drop, 'אחת נמחקה', 'נמחקו'),
+    ].filter(Boolean);
+    const decided = k.fu + k.lost + k.won + k.drop;
+    return `<div class="grab"></div>
+      <div class="sheet-h"><h3>${!t.skipped ? 'סיימת' : t.skipped === 1 ? 'נשארה רק אחת, שדילגת עליה' : 'נשארו רק ' + t.skipped + ', שדילגת עליהן'}</h3>${close}</div>${undo}
+      <div class="card"><p style="margin:0">${decided ? `סידרת ${plural(decided, 'פנייה אחת', 'פניות')}${parts.length ? ': ' + parts.join(', ') : ''}.` : 'לא נשארו פניות בלי צעד הבא.'}</p>
+        ${k.fu ? '<p class="hint">התזכורות יופיעו במסך "היום" ברשימה "לחזור אליהם", ביום שבחרת.</p>' : ''}</div>
+      <div class="actions">${t.skipped ? '<button class="btn" data-act="tidyAgain">לעבור על מה שדילגתי</button>' : ''}<button class="btn primary" data-act="close">סגירה</button></div>`;
+  }
+  const done = t.start - t.left;
+  const pctDone = t.start ? Math.round((done / t.start) * 100) : 0;
+  const quotedLine = c.stage === 'quoted' && +c.amount > 0 ? `<span class="tag blue">הצעת מחיר ${money(c.amount)}</span> ` : '';
+  const fu = TIDY_FU.map(([k, l, n]) => {
+    const has = t.fuOn[addDays(today(), n)] || 0;
+    return `<button class="chip" data-act="tidyDo" data-k="fu" data-v="${k}" data-id="${c.id}">${l}${has ? `<span class="c">כבר ${has}</span>` : ''}</button>`;
+  }).join('');
+  const lost = LOST_REASONS.map((r) => `<button class="chip" data-act="tidyDo" data-k="lost" data-v="${esc(r)}" data-id="${c.id}">${esc(r)}</button>`).join('');
+  const drop = DROP_REASONS.map((r) => `<button class="chip" data-act="tidyDo" data-k="drop" data-v="${esc(r)}" data-id="${c.id}">${esc(r)}</button>`).join('');
+  return `<div class="grab"></div>
+    <div class="sheet-h"><h3>סידור פניות</h3>${close}</div>
+    <div class="tidy-prog"><div class="paybar" role="img" aria-label="סודרו ${done} מתוך ${t.start}"><i style="width:${pctDone}%"></i></div>
+      <span>נשארו ${t.left}${t.skipped ? ', ודילגת על ' + t.skipped : ''}</span></div>
+    ${undo}
+    <div class="card tidy-card">
+      <div class="tidy-who">${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="m">${meta(c.phone ? fmtPhone(c.phone) : '', c.problem, c.source)}</div></div></div>
+      <div class="hero-line">${quotedLine}פנה <b>${ago(c.entered_at)}</b>${c.first_contact_at ? ', וכבר יצרת איתו קשר' : ''}.</div>
+      ${c.notes ? `<p class="tidy-note">${esc(c.notes)}</p>` : ''}
+      ${c.phone ? `<div class="actions"><button class="btn wa" data-act="tidyWa" data-id="${c.id}">${icon('wa', 'sm')}עדיין צריך?</button><button class="btn" data-act="call" data-id="${c.id}">${icon('phone', 'sm')}חיוג</button></div>` : ''}
+    </div>
+    <div class="card"><h4>לחזור אליו</h4><div class="chips">${fu}</div></div>
+    <div class="card"><h4>לא נסגר, כי</h4><div class="chips">${lost}</div></div>
+    <div class="actions"><button class="btn primary" data-act="tidyWin" data-id="${c.id}">${icon('check', 'sm')}שילם: העברה ללקוחות</button></div>
+    <div class="card"><h4>למחוק</h4><div class="chips">${drop}</div><p class="hint">אפשר להחזיר מ"נמחקו לאחרונה" בתחתית מסך הפניות.</p></div>
+    <div class="actions"><button class="btn ghost" data-act="tidyDo" data-k="skip" data-id="${c.id}">לדלג, אחליט אחר כך</button></div>`;
+}
+
 // One sheet for payments and price: a client with no price gets the price and what was
 // paid so far together; "שינוי מחיר" fixes the price; otherwise it records the next payment.
 // The totals and the "when to collect the rest" choice update while typing.
@@ -1001,7 +1087,7 @@ export function settingsSheet(d) {
     </div>
     <div class="card"><h4>גיבוי</h4>
       <div class="actions"><button class="btn" data-act="backup">הורדת גיבוי</button><button class="btn" data-act="restore">שחזור מגיבוי</button></div>
-      <div class="actions"><button class="btn" data-act="csv">ייצוא לאקסל</button></div>
+      <div class="actions"><button class="btn" data-act="csv">ייצוא לאקסל</button><button class="btn" data-act="trash">נמחקו לאחרונה</button></div>
       <input type="file" id="restoreFile" accept=".json,application/json" hidden>
     </div>
     <p class="note" style="text-align:center">מנהל השחרורים, גרסה ${VERSION}${state.cfg.demo ? ', מצב הדגמה (שום דבר לא נשמר)' : ''}</p>`;

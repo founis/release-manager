@@ -222,7 +222,7 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .tally button.on .k { color: var(--signal-ink); font-weight: 600; }
 .tally button.on::after { content: ''; position: absolute; inset: auto 0 0 0; height: 3px; background: var(--signal); }
 .tally button:active { filter: brightness(.97); }
-.tally-foot { display: flex; justify-content: flex-end; margin-top: 8px; }
+.tally-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .pill { padding: 6px 13px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); font-size: 13.5px; color: var(--muted); }
 .pill.on { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 500; }
 .pill .c { opacity: .7; margin-right: 5px; }
@@ -468,3 +468,17 @@ textarea.input { min-height: 84px; resize: vertical; }
 
   .toast { left: calc(50% - var(--side) / 2); bottom: 32px; }
 }
+
+/* Quick tidy of inquiries with no next step */
+.tidy-prog { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 13px; color: var(--muted); }
+.tidy-prog .paybar { flex: 1; margin-top: 0; }
+.tidy-prog .paybar i { background: var(--signal); }
+.tidy-last { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 9px 12px; border-radius: var(--r-md); background: var(--paper); font-size: 13.5px; }
+.tidy-last span { flex: 1; min-width: 0; }
+.tidy-who { display: flex; align-items: center; gap: 12px; }
+.tidy-who .main { min-width: 0; }
+.tidy-who .t { font-size: 18px; font-weight: 700; }
+.tidy-who .m { font-size: 13.5px; color: var(--muted); }
+.tidy-note { margin: 10px 0 0; padding: 10px 12px; border-radius: var(--r-md); background: var(--paper); font-size: 14px; white-space: pre-line; }
+.chip .c { margin-right: 6px; font-size: 12px; color: var(--muted); }
+.chip.on .c { color: inherit; opacity: .75; }
