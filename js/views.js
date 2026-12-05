@@ -9,11 +9,11 @@ import {
 } from './util.js';
 import {
   STAGES, SOURCES, CHANNELS, PROBLEMS, LOST_REASONS, paid, owed, isOpen, isWon, inProcess, isDone,
-  owedDays, owedDueDay, isDue, track, leadHeat, followupDue, releaseFrom,
+  owedDays, owedDueDay, isDue, track, leadHeat, followupDue, releaseFrom, paidEdit,
 } from './model.js';
 import { products, productOf, productOptions, amounts, firstPay } from './products.js';
 
-export const VERSION = '4.3.8';
+export const VERSION = '4.3.9';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -646,9 +646,9 @@ function moneyBox(c) {
   const over = p > price ? `<p class="mb-when warm-tx">שולם ${money(p - price)} יותר מהמחיר. בדוק את המחיר או את התשלומים.</p>` : '';
   return `<div class="mbox ${o > 0 ? (due ? 'due' : '') : 'paid'}">
     <div class="mb3">
-      <div><span>עסקה</span><b>${money(price)}</b></div>
-      <div><span>שולם</span><b>${money(p)}</b></div>
-      <div class="rest"><span>נשאר לגבות</span><b>${money(o)}</b></div>
+      <div><span>סכום העסקה</span><b>${money(price)}</b></div>
+      <div><span>שולם בפועל</span><b>${money(p)}</b></div>
+      <div class="rest"><span>יתרה לתשלום</span><b>${money(o)}</b></div>
     </div>
     <div class="paybar" role="img" aria-label="שולם ${pct} אחוז מהעסקה"><i style="width:${pct}%"></i></div>
     <p class="mb-when">${when}</p>${over}
@@ -769,7 +769,7 @@ function collectField(c, d, left, hasRelease) {
 // The live totals of a payment form.
 function sumBox(price, paidTotal, left, warn) {
   if (!price) return '<div class="card" data-live="sum"><p class="hint" style="margin:0">כתוב את המחיר, ותראה כאן כמה נשאר לגבות.</p></div>';
-  return `<div class="card" data-live="sum"><dl class="kv"><dt>עסקה</dt><dd>${money(price)}</dd><dt>שולם</dt><dd>${money(paidTotal)}</dd><dt>נשאר לגבות</dt><dd><b>${money(left)}</b></dd></dl>${
+  return `<div class="card" data-live="sum"><dl class="kv"><dt>סכום העסקה</dt><dd>${money(price)}</dd><dt>שולם בפועל</dt><dd>${money(paidTotal)}</dd><dt>יתרה לתשלום</dt><dd><b>${money(left)}</b></dd></dl>${
     warn ? `<div class="warnbox">${warn}</div>` : ''
   }</div>`;
 }
@@ -843,7 +843,7 @@ export function winSheet(c, d) {
     <div class="sub" style="color:var(--muted)">${who(c)}${c.problem ? ', ' + esc(c.problem) : ''}</div>
     <p class="hint">לקוח הוא מי ששילם. סיכמתם מחיר והוא עוד לא שילם? <button class="link" data-act="quote" data-id="${c.id}">לשמור כהצעת מחיר</button>, והוא יישאר בפניות.</p>
     ${productField(c, d)}
-    <div class="field"><label for="w_amount">מחיר העסקה ₪</label><input id="w_amount" class="input big" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount ?? '')}"></div>
+    <div class="field"><label for="w_amount">סכום העסקה ₪</label><input id="w_amount" class="input big" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount ?? '')}"></div>
     <div class="field"><label for="w_paid">כמה שילם</label><div data-live="paid">${opts.length ? chipsKV('paidNow', opts, String(d.paidNow ?? '')) : ''}</div>
       <input id="w_paid" class="input" style="margin-top:8px" type="number" inputmode="numeric" data-draft="paidNow" value="${esc(d.paidNow ?? '')}" placeholder="${opts.length ? 'או סכום אחר' : 'הסכום ששילם'}"></div>
     <div class="field"><label>איך שילם</label>${chips('note', PAY_WAYS, d.note)}</div>
@@ -906,7 +906,7 @@ export function paySheet(c, d) {
   return `<div class="grab"></div>
     <div class="sheet-h"><h3>${title}</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
     <div class="sub" style="color:var(--muted)">${who(c)}${c.problem ? ', ' + esc(c.problem) : ''}</div>
-    ${needPrice ? `<div class="field"><label for="p_price">מחיר העסקה ₪</label><input id="p_price" class="input big" type="number" inputmode="numeric" data-draft="price" value="${esc(d.price ?? '')}"></div>` : ''}
+    ${needPrice ? `<div class="field"><label for="p_price">סכום העסקה ₪</label><input id="p_price" class="input big" type="number" inputmode="numeric" data-draft="price" value="${esc(d.price ?? '')}"></div>` : ''}
     ${d.whenOnly ? '' : `<div class="field"><label for="p_amount">${amountLabel}</label><input id="p_amount" class="input${needPrice ? '' : ' big'}" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount ?? '')}"${needPrice ? ' placeholder="ריק אם לא שילם"' : ''}></div>
     <div class="field"><label>איך שילם</label>${chips('note', PAY_WAYS, d.note)}</div>
     <div class="field"><label for="p_day">תאריך התשלום</label><input id="p_day" class="input" type="date" data-draft="day" value="${esc(d.day || today())}"></div>`}
@@ -915,9 +915,21 @@ export function paySheet(c, d) {
     <div class="sticky-save" data-live="save"><button class="btn primary" data-act="savePay" data-id="${c.id}" ${canSave ? '' : 'disabled'}>${d.whenOnly ? 'שמירה' : needPrice ? 'שמירה' : 'רישום התשלום'}</button></div>`;
 }
 
+// Deal, paid and what is left, in the words he uses. "יתרה לתשלום" is worked out, not typed.
+function editMoney(c, d, pe) {
+  const price = +d.amount || 0;
+  const left = Math.max(0, price - pe.to);
+  let msg = '';
+  if (pe.over) msg = `<div class="warnbox">שולם בפועל (${money(pe.to)}) יותר מסכום העסקה (${money(price)}). תקן את אחד מהם.</div>`;
+  else if (pe.down) msg = `<div class="warnbox">כבר נרשמו תשלומים של ${money(pe.before)}. כדי להוריד, מחק בכרטיס את התשלום שנרשם בטעות, ברשימת התשלומים.</div>`;
+  else if (pe.add > 0) msg = `<p class="hint">ההפרש של ${money(pe.add)} יירשם כתשלום של היום. תשלום מתאריך אחר נרשם בכרטיס, ב"קיבלתי תשלום".</p>`;
+  const shown = !(price > 0) ? '<span class="faint">חסר סכום עסקה</span>' : pe.over ? '<span class="faint">לא ברור, בדוק את הסכומים</span>' : left > 0 ? money(left) : '<span class="ok-tx">שולם הכול</span>';
+  return `<div data-live="left"><div class="field"><label>יתרה לתשלום</label><div class="input ro">${shown}</div></div>${msg}</div>`;
+}
+
 export function editSheet(c, d) {
   const won = isWon(c);
-  const low = won && +d.amount > 0 && +d.amount < paid(c);
+  const pe = paidEdit(c, d);
   return `<div class="grab"></div>
     <div class="sheet-h"><h3>עריכת פרטים</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
     <div class="field"><label for="e_name">שם</label><input id="e_name" class="input" data-draft="name" value="${esc(d.name || '')}"></div>
@@ -925,8 +937,11 @@ export function editSheet(c, d) {
     <div class="field"><label>מה הבעיה</label>${chips('problem', PROBLEMS, d.problem)}</div>
     <div class="field"><label>מאיפה הגיע</label>${chips('source', SOURCES, d.source)}</div>
     <div class="field"><label>פנה דרך</label>${chips('channel', CHANNELS, d.channel)}</div>
-    <div class="field"><label for="e_amount">${won ? 'מחיר העסקה ₪' : 'הצעת מחיר ₪'}</label><input id="e_amount" class="input" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount || '')}"></div>
-    <div data-live="warn">${low ? `<div class="warnbox">המחיר נמוך ממה שכבר שולם (${money(paid(c))}). אם נרשם תשלום בטעות, מחק אותו בכרטיס.</div>` : ''}</div>
+    ${won ? `<div class="two">
+      <div class="field"><label for="e_amount">סכום העסקה ₪</label><input id="e_amount" class="input" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount || '')}"></div>
+      <div class="field"><label for="e_paid">שולם בפועל ₪</label><input id="e_paid" class="input" type="number" inputmode="numeric" data-draft="paid" value="${esc(d.paid ?? '')}"></div>
+    </div>
+    ${editMoney(c, d, pe)}` : `<div class="field"><label for="e_amount">הצעת מחיר ₪</label><input id="e_amount" class="input" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount || '')}"></div>`}
     ${won ? `<div class="two">
       <div class="field"><label for="e_block">יום החסימה</label><input id="e_block" class="input" type="date" data-draft="blocked_on" value="${esc(d.blocked_on || '')}"></div>
       <div class="field"><label for="e_rel">צפי שחרור</label><input id="e_rel" class="input" type="date" data-draft="release" value="${esc(d.release || '')}"></div>
@@ -942,7 +957,7 @@ export function editSheet(c, d) {
     </div>
     <div class="field"><label>שילמת ללין?</label>${chips('lin_paid', ['שולם ללין', 'עוד לא שולם'], d.lin_paid)}</div>` : ''}
     <div class="field"><label for="e_entered">מתי פנה</label><input id="e_entered" class="input" type="datetime-local" data-draft="entered_local" value="${esc(d.entered_local || '')}"></div>
-    <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveEdit" data-id="${c.id}" ${low ? 'disabled' : ''}>שמירת השינויים</button></div>`;
+    <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveEdit" data-id="${c.id}" ${pe.block ? 'disabled' : ''}>שמירת השינויים</button></div>`;
 }
 
 export function waSheet(c, templates) {

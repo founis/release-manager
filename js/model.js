@@ -153,6 +153,21 @@ export function addPayment(c, amount, day = today(), note = '') {
   if (isWon(c) && owed(c) === 0) c.collect_on = null;
 }
 
+// "שולם בפועל" in the edit screen. Empty or unchanged: the payments stay as they are.
+// More than what is recorded: one payment of the difference, dated today.
+// Less: not here, because it would rewrite dated payments; the wrong payment is deleted in the card.
+// The screen and the save use this same check.
+export function paidEdit(c, d) {
+  const before = paid(c);
+  const typed = String(d.paid ?? '').trim();
+  const touched = isWon(c) && typed !== '' && typed !== String(d.paid0 ?? '');
+  const to = touched ? Math.max(0, +typed || 0) : before;
+  const price = +d.amount || 0;
+  const over = isWon(c) && price > 0 && to > price;
+  const down = touched && to < before;
+  return { before, to, add: touched ? Math.max(0, to - before) : 0, over, down, block: over || down };
+}
+
 // An inquiry becomes a client when he pays: the price and the first payment are saved together.
 export function makeClient(c, { amount, paidNow, day, note, blocked_on, release, collect_on }) {
   setStage(c, 'won', { amount: +amount, blocked_on: blocked_on || null, release: release || null });

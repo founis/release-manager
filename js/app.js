@@ -516,18 +516,23 @@ const actions = {
       name: c.name, phone: c.phone, problem: c.problem, source: c.source, channel: c.channel, amount: c.amount || '',
       blocked_on: c.blocked_on, release: c.release, released_on: c.released_on, collect_on: c.collect_on || '', entered_local: toLocalInput(c.entered_at),
       lin_cost: c.lin_cost || '', lin_paid: c.lin_paid === true ? 'שולם ללין' : c.lin_paid === false ? 'עוד לא שולם' : '', lin_invoice: c.lin_invoice || '',
+      // "שולם בפועל" starts at what is recorded; paid0 tells an untouched field from a changed one.
+      ...(M.isWon(c) ? { paid: String(M.paid(c)), paid0: String(M.paid(c)) } : {}),
     });
   },
   saveEdit(el) {
     const c = byId(el.dataset.id);
     const d = sheet.draft;
-    // The price of a client can never be lower than what he already paid.
-    if (M.isWon(c) && +d.amount > 0 && +d.amount < M.paid(c)) return;
+    // Same check as the screen: paid above the deal, or lower than the recorded payments, does not save.
+    const pe = M.paidEdit(c, d);
+    if (pe.block) return;
     const blockedChanged = (d.blocked_on || null) !== (c.blocked_on || null);
     Object.assign(c, {
       name: (d.name || '').trim(), phone: normPhone(d.phone), problem: d.problem || '', source: d.source || '', channel: d.channel || '',
       amount: +d.amount || 0,
     });
+    // A higher "שולם בפועל" is one payment of the difference, before the collect day is worked out.
+    if (pe.add > 0) M.addPayment(c, pe.add, today(), '');
     if (M.isWon(c)) {
       const releaseTouched = (d.release || null) !== (c.release || null);
       c.blocked_on = d.blocked_on || null;

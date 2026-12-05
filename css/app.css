@@ -353,7 +353,19 @@ textarea.input { min-height: 84px; resize: vertical; }
 .chips { display: flex; flex-wrap: wrap; gap: 7px; }
 .chip { padding: 8px 13px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); font-size: 14px; }
 .chip.on { background: var(--ink); border-color: var(--ink); color: #fff; }
-.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+/* minmax(0, 1fr): a date field on the iPhone is wider than half the screen by itself and pushed the
+   left column off the screen. */
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.two > .field { min-width: 0; }
+.input { min-width: 0; }
+/* What is left to pay: shown like a field, but worked out, not typed. */
+.input.ro { background: var(--paper); font-weight: 600; font-size: 18px; }
+.input.ro .faint { color: var(--faint); font-weight: 400; font-size: 15px; }
+/* iPhone only: the date field keeps its own minimum width unless its native look is switched off. */
+@supports (-webkit-touch-callout: none) {
+  input.input[type="date"], input.input[type="datetime-local"] { -webkit-appearance: none; appearance: none; display: block; min-height: 48px; text-align: right; }
+  input.input::-webkit-date-and-time-value { text-align: right; }
+}
 .paste { width: 100%; margin-top: 10px; padding: 12px; border-radius: var(--r-md); border: 1px dashed #9bb3e8; background: var(--signal-bg); color: var(--signal-ink); font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px; }
 .hint { font-size: 12.5px; color: var(--muted); margin: 6px 2px 0; }
 .found { margin-top: 8px; padding: 10px 12px; border-radius: var(--r-md); background: var(--ok-bg); color: var(--ok); font-size: 14px; }
