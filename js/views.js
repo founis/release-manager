@@ -13,7 +13,7 @@ import {
 } from './model.js';
 import { products, productOf, productOptions, amounts, firstPay } from './products.js';
 
-export const VERSION = '4.5.3';
+export const VERSION = '4.6.0';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -318,24 +318,26 @@ export function todayView() {
 // ---------- פניות ----------
 
 export function leadsView(filter, q) {
-  const all = visible().filter((c) => !isWon(c));
-  // Each person counts in one place only: someone who filled the form is in "מילאו טופס".
-  const step = (c) => (inForms(c) ? 'form' : c.stage);
-  const counts = { open: 0, new: 0, talking: 0, quoted: 0, form: 0, lost: 0 };
+  // Each person is in one place only: someone who filled the form moved on to the "טפסים" tab.
+  const all = visible().filter((c) => !isWon(c) && !inForms(c));
+  if (filter === 'form') filter = 'open';
+  const step = (c) => c.stage;
+  const counts = { open: 0, new: 0, talking: 0, quoted: 0, lost: 0 };
   for (const c of all) {
     counts[step(c)] = (counts[step(c)] || 0) + 1;
     if (isOpen(c)) counts.open++;
   }
+  const formsN = formsData().waiting.length;
   const lateNew = all.some((c) => c.stage === 'new' && leadHeat(c, state.cfg.alertMin) === 'late');
   const noNext = all.filter(needsNext).length;
   const gone = state.cases.filter((c) => c.deleted).length;
   const filters =
     tally(
       'leads',
-      [['open', 'פתוחות', counts.open], ['new', 'מחכות לתשובה', counts.new, lateNew], ['talking', 'בשיחה', counts.talking], ['quoted', 'הצעת מחיר', counts.quoted], ['form', 'מילאו טופס', counts.form]],
+      [['open', 'פתוחות', counts.open], ['new', 'מחכות לתשובה', counts.new, lateNew], ['talking', 'בשיחה', counts.talking], ['quoted', 'הצעת מחיר', counts.quoted]],
       filter
-    ).replace('<div class="tally">', '<div class="tally t5">') +
-    `<div class="tally-foot">${gone ? `<button class="pill" data-act="trash">נמחקו לאחרונה<span class="c">${gone}</span></button>` : ''}<button class="pill ${filter === 'lost' ? 'on' : ''}" data-act="filter" data-k="leads" data-v="lost" aria-pressed="${filter === 'lost'}">לא נסגרו<span class="c">${counts.lost}</span></button></div>` +
+    ) +
+    `<div class="tally-foot">${formsN ? `<button class="pill warn" data-act="tab" data-tab="forms">מילאו טופס, בלשונית טפסים<span class="c">${formsN}</span></button>` : ''}${gone ? `<button class="pill" data-act="trash">נמחקו לאחרונה<span class="c">${gone}</span></button>` : ''}<button class="pill ${filter === 'lost' ? 'on' : ''}" data-act="filter" data-k="leads" data-v="lost" aria-pressed="${filter === 'lost'}">לא נסגרו<span class="c">${counts.lost}</span></button></div>` +
     (noNext && filter !== 'lost' && filter !== 'new' ? `<section class="sec"><div class="list">${tidyRow(noNext)}</div></section>` : '');
   let list = all.filter((c) => (filter === 'open' ? isOpen(c) : step(c) === filter));
   const rank = { new: 0, talking: 1, quoted: 1 };
@@ -351,23 +353,65 @@ export function leadsView(filter, q) {
     new: 'אין פניות שמחכות לתשובה.',
     talking: 'אין פניות בשיחה.',
     quoted: 'אין הצעות מחיר פתוחות.',
-    form: 'אין מי שמילא טופס ומחכה לתשלום. כשמישהו ממלא טופס פרטים בגוגל, הוא מגיע לכאן עד שתרשום שהוא שילם.',
     lost: 'אין פניות שלא נסגרו.',
   }[filter];
-  // All open leads: the ones nobody answered yet and the ones who filled the form (they wait for
-  // the payment), beside the ones still in a conversation.
+  // All open leads: the ones nobody answered yet, beside the ones still in a conversation.
   const body =
     filter === 'open'
       ? cols(
-          section('מחכות לתשובה', list.filter((c) => c.stage === 'new').map(leadRow), '', ['clock', 'red']) +
-            section('מילאו טופס, מחכים לתשלום', list.filter(inForms).map(leadRow), '', ['inbox', 'blue']),
-          section('בטיפול', list.filter((c) => c.stage !== 'new' && !inForms(c)).map(leadRow), '', ['bell', 'amber'])
+          section('מחכות לתשובה', list.filter((c) => c.stage === 'new').map(leadRow), '', ['clock', 'red']),
+          section('בטיפול', list.filter((c) => c.stage !== 'new').map(leadRow), '', ['bell', 'amber'])
         )
       : `<div class="sec list">${list.map(leadRow).join('')}</div>`;
   return (
     header('פניות', counts.new ? plural(counts.new, 'פנייה אחת מחכה לתשובה', 'פניות מחכות לתשובה') : 'כל הפניות טופלו') +
     searchBox(q) +
     (q ? searchResults(q) : filters + (list.length ? body : `<div class="sec list empty">${empty}</div>`))
+  );
+}
+
+// ---------- טפסים ----------
+
+// Everyone who filled the Google details form and has not paid yet waits here. "שילם" writes the
+// payment down, and only then the person moves on to the clients. Below them, anyone already here
+// who sent another form that he has not looked at yet.
+export function formsData() {
+  const all = visible();
+  const waiting = all.filter(inForms).sort((a, b) => (a.form_at || '').localeCompare(b.form_at || ''));
+  const sent = all
+    .filter((c) => c.form_pending_at && c.stage !== 'new' && !inForms(c))
+    .sort((a, b) => (b.form_pending_at || '').localeCompare(a.form_pending_at || ''));
+  return { waiting, sent };
+}
+
+export const formsCount = () => {
+  const d = formsData();
+  return d.waiting.length + d.sent.length;
+};
+
+function formPayRow(c) {
+  const quoted = +c.amount > 0 ? 'הצעה ' + money(c.amount) : '';
+  const m = meta(c.entered_at ? 'פנה ' + fmtMoment(c.entered_at) : '', c.problem, quoted);
+  return `<div class="row" role="button" tabindex="0" data-act="open" data-id="${c.id}">
+    ${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="chipline"><span class="tag blue">${FORM_LABEL}</span> <span class="small">${ago(c.form_at)}, מחכה לתשלום</span></div>${m ? `<div class="m">${m}</div>` : ''}</div>
+    <button class="btn primary paybtn" data-act="win" data-id="${c.id}">${icon('coin', 'sm')}שילם</button>
+  </div>`;
+}
+
+export function formsView(q) {
+  const { waiting, sent } = formsData();
+  const n = waiting.length;
+  const body =
+    n || sent.length
+      ? cols(
+          section('מחכים לתשלום', waiting.map(formPayRow), '', ['form', 'blue']),
+          section('שלחו עוד טופס', sent.map(formRow), '', ['inbox', 'amber'])
+        )
+      : `<div class="sec list empty"><b>אין כרגע מי שמילא טופס</b>כשמישהו ממלא את טופס הפרטים בגוגל, הוא מגיע לכאן לבד עם מה שמילא. כשהוא משלם לוחצים "שילם", רושמים כמה ואיך, והוא עובר ללקוחות.</div>`;
+  return (
+    header('טפסים', n ? plural(n, 'אחד מילא טופס ומחכה לתשלום', 'מילאו טופס ומחכים לתשלום') : 'אין מי שמחכה לתשלום') +
+    searchBox(q) +
+    (q ? searchResults(q) : body)
   );
 }
 

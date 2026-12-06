@@ -20,6 +20,8 @@ let tidy = null; // { ids, skip, history, counts, front, pending, lockUntil }
 const TABS = [
   ['today', 'היום', 'today'],
   ['leads', 'פניות', 'inbox'],
+  // Filled the Google details form and waits for the payment: the step between an inquiry and a client.
+  ['forms', 'טפסים', 'form'],
   ['clients', 'לקוחות', 'people'],
   // Clients whose account came back and who owe nothing move here, out of the working list.
   ['handled', 'תיקים שטופלו', 'folderCheck', 'טופלו'],
@@ -30,6 +32,7 @@ const TABS = [
 function viewHtml() {
   switch (ui.tab) {
     case 'leads': return V.leadsView(ui.leads, ui.q);
+    case 'forms': return V.formsView(ui.q);
     case 'clients': return V.clientsView(ui.clients, ui.q);
     case 'handled': return V.handledView(ui.q);
     case 'money': return V.moneyView();
@@ -55,13 +58,15 @@ function renderView() {
 
 function renderNav() {
   const waiting = visible().filter((c) => c.stage === 'new').length;
+  const forms = V.formsCount();
+  const dots = { leads: waiting, forms };
   // The name block shows only on a computer, where the tabs become a side column.
   $('#nav').innerHTML = `<div class="brand"><span class="mark">${icon('unlock', 'sm')}</span><span><b>מנהל השחרורים</b>${
     state.cfg.demo ? '<small>נתוני הדגמה</small>' : ''
   }</span></div><div class="nav-in">${TABS.map(
     ([k, l, ic, short]) =>
       `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}" aria-label="${l}"${ui.tab === k ? ' aria-current="page"' : ''}>${
-        k === 'leads' && waiting ? `<span class="dot">${waiting}</span>` : ''
+        dots[k] ? `<span class="dot${k === 'forms' ? ' blue' : ''}">${dots[k]}</span>` : ''
       }${icon(ic)}${short ? `<span class="lf">${l}</span><span class="ls">${short}</span>` : `<span>${l}</span>`}</button>`
   ).join('')}</div>`;
   if (navigator.setAppBadge) {
