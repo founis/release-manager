@@ -36,6 +36,7 @@ export function demoCases() {
 
   add({ name: 'דנה מזרחי', source: 'טיקטוק', channel: 'וואטסאפ', problem: 'פייסבוק', stage: 'talking', entered_at: minsAgo(60 * 26), first_contact_at: minsAgo(60 * 26 - 9), followup_at: minsAgo(25) }, (c) => addLog(c, 'יצרת קשר', c.first_contact_at));
   add({ name: 'יוסי אלמוג', source: 'המלצה', channel: 'שיחה', problem: 'עמוד עסקי', stage: 'quoted', amount: 1500, entered_at: daysAgo(2), first_contact_at: daysAgo(2, 11), quoted_at: daysAgo(1), followup_at: new Date(Date.now() + 18 * 3600000).toISOString() });
+  add({ name: 'נועה פרץ', source: 'גוגל', channel: 'וואטסאפ', problem: 'אינסטגרם', stage: 'talking', entered_at: daysAgo(1), first_contact_at: daysAgo(1, 10), form_at: minsAgo(50), notes: 'טופס פרטים בגוגל: פריצה פייסבוק-אינסטגרם\nפלטפורמה: אינסטגרם' }, (c) => addLog(c, 'מילא טופס פרטים: פריצה פייסבוק-אינסטגרם', c.form_at));
 
   add({ name: 'מיכל אברהם', source: 'גוגל', channel: 'וואטסאפ', problem: 'וואטסאפ נחסם', stage: 'lost', lost_reason: 'יקר לו', entered_at: daysAgo(6), first_contact_at: daysAgo(6, 11), lost_at: daysAgo(5) });
   add({ name: 'שי לוי', source: 'פייסבוק / אינסטגרם', channel: 'וואטסאפ', problem: 'אינסטגרם', stage: 'lost', lost_reason: 'לא ענה', entered_at: daysAgo(9), first_contact_at: daysAgo(9, 14), lost_at: daysAgo(7) });

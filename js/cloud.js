@@ -1,14 +1,20 @@
 // Cloud sync with the business's own database (Supabase, table "cases").
 // Each case is stored whole; the newest edit wins. Deletions are kept as a flag so
 // another device cannot bring a deleted case back.
-import { state, setCfg, replaceAll, refresh, setPushHook, setProductsHook } from './store.js';
+import { state, setCfg, replaceAll, putMany, refresh, setPushHook, setProductsHook } from './store.js';
 import { fromLegacy } from './model.js';
 import { nowIso } from './util.js';
+import { applyInbox } from './inbox.js';
 
 export const cloud = { status: 'off', error: '' };
 
-export const configured = () => !!(state.cfg.cloudUrl && state.cfg.cloudKey);
-const base = () => state.cfg.cloudUrl.replace(/\/+$/, '');
+// The one database this app ever talks to. It is fixed here, so no link, code or stored setting
+// can send his sign-in or his clients anywhere else. The publishable key is public by design:
+// in the database every table is locked to his own login.
+export const CLOUD_URL = 'https://nvdfacyxilcppnuraohl.supabase.co';
+const CLOUD_KEY = 'sb_publishable_i2sNiJ78cVvlxavFFUEnsA_ZQ82RIv8';
+export const configured = () => !state.cfg.demo;
+const base = () => CLOUD_URL;
 
 function setStatus(s, error = '') {
   if (cloud.status !== s || cloud.error !== error) {
@@ -23,7 +29,7 @@ function setStatus(s, error = '') {
 async function authCall(path, body) {
   const res = await fetch(base() + '/auth/v1/' + path, {
     method: 'POST',
-    headers: { apikey: state.cfg.cloudKey, 'Content-Type': 'application/json' },
+    headers: { apikey: CLOUD_KEY, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
@@ -53,27 +59,31 @@ export async function signUp(email, password) {
   return d;
 }
 
+// Signing out also ends the session in the database, so a copied token stops working.
 export function signOut() {
+  const s = state.cfg.session;
+  if (s && s.access_token)
+    fetch(base() + '/auth/v1/logout', { method: 'POST', headers: { apikey: CLOUD_KEY, Authorization: 'Bearer ' + s.access_token } }).catch(() => {});
   setCfg({ session: null });
   setStatus('login');
 }
 
 async function token() {
   const s = state.cfg.session;
-  if (!s) return state.cfg.cloudKey;
+  if (!s) return CLOUD_KEY;
   if (s.expires_at * 1000 - 60000 > Date.now()) return s.access_token;
   try {
     keepSession(await authCall('token?grant_type=refresh_token', { refresh_token: s.refresh_token }));
     return state.cfg.session.access_token;
   } catch {
     setCfg({ session: null });
-    return state.cfg.cloudKey;
+    return CLOUD_KEY;
   }
 }
 
 async function headers(extra = {}) {
   return {
-    apikey: state.cfg.cloudKey,
+    apikey: CLOUD_KEY,
     Authorization: 'Bearer ' + (await token()),
     'Content-Type': 'application/json',
     ...extra,
@@ -124,6 +134,11 @@ const stamp = (c) => Date.parse(c && c.updated_at) || 0;
 let pulling = false;
 export async function pull() {
   if (!configured() || state.cfg.demo || pulling) return false;
+  // Every table answers only his login, so without it nothing is asked and nothing is sent.
+  if (!state.cfg.session) {
+    setStatus('login');
+    return false;
+  }
   pulling = true;
   try {
     // 1. Everything that needs the network is fetched first.
@@ -169,6 +184,12 @@ export async function pull() {
     } catch {
       // stays on this device; the next sync tries again
     }
+    // 5. Forms that came in by themselves (website, Google forms). On its own too.
+    try {
+      await takeInbox();
+    } catch {
+      // the forms stay waiting in the cloud; the next sync takes them
+    }
     if (legacy) setCfg({ legacyCloudDone: true });
     setCfg({ lastSync: new Date().toISOString() });
     setStatus('ok');
@@ -179,6 +200,33 @@ export async function pull() {
   } finally {
     pulling = false;
   }
+}
+
+// ---------- Forms inbox (table "inbox") ----------
+// The website and the Google forms drop each form into the inbox; only the signed-in owner
+// can read it. A form becomes an inquiry here (or a line in an existing person's file), the
+// cases go up, and only then is the form marked as taken. If anything fails on the way the
+// form stays waiting, and a form already on a case is never taken twice.
+
+async function takeInbox() {
+  if (!state.cfg.session) return;
+  const res = await fetch(base() + '/rest/v1/inbox?select=id,created_at,source,payload&done_at=is.null&test=is.false&order=id.asc&limit=100', {
+    headers: await headers(),
+  });
+  if (!res.ok) return;
+  const rows = await res.json();
+  if (!Array.isArray(rows) || !rows.length) return;
+  const changed = applyInbox(rows, state.cases);
+  if (changed.length) {
+    putMany(changed);
+    await upsert(changed);
+  }
+  const ids = rows.map((r) => +r.id).filter(Boolean);
+  await fetch(base() + '/rest/v1/inbox?id=in.(' + ids.join(',') + ')', {
+    method: 'PATCH',
+    headers: await headers({ Prefer: 'return=minimal' }),
+    body: JSON.stringify({ done_at: nowIso() }),
+  });
 }
 
 // ---------- Products (table "settings", row "products") ----------
@@ -267,15 +315,20 @@ async function legacyCloudCases() {
   }
 }
 
-export function connect(url, key) {
-  setCfg({ cloudUrl: url.trim(), cloudKey: key.trim() });
+// Older versions connected a device with a link that carried a database address. The address is
+// now fixed, so a link or code is only accepted when it names this same database, and even then it
+// changes nothing: the device just signs in.
+export function connect(url) {
+  if (String(url || '').trim().replace(/\/+$/, '').toLowerCase() !== CLOUD_URL) {
+    setStatus('err', 'הקישור מכוון לשרת אחר, ולכן לא חיברתי אותו');
+    return Promise.resolve(false);
+  }
   return pull();
 }
 
-// Link that connects another device: #connect=base64(url|key)
+// The app's own address, to open it on another device and sign in there.
 export function connectLink() {
-  const code = btoa(unescape(encodeURIComponent(state.cfg.cloudUrl + '|' + state.cfg.cloudKey)));
-  return location.origin + location.pathname + '#connect=' + encodeURIComponent(code);
+  return location.origin + location.pathname;
 }
 export function readConnectCode(text) {
   const m = String(text).match(/connect=([^&\s]+)/);

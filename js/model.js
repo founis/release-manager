@@ -109,7 +109,26 @@ export const followupDue = (c, now = Date.now()) =>
   isOpen(c) && c.stage !== 'new' && c.followup_at && new Date(c.followup_at).getTime() <= now;
 
 // An inquiry in progress with no next step: nobody will remind him about it, so it gets lost.
-export const needsNext = (c) => isOpen(c) && c.stage !== 'new' && !c.followup_at;
+export const needsNext = (c) => isOpen(c) && c.stage !== 'new' && !c.followup_at && !c.form_at;
+
+// Filled the Google details form and has not paid yet: waits in "מילאו טופס" until the payment is
+// written down (then he is a client). A field and not a stage, so an older copy of the app that
+// does not know it still lists the person, as "בשיחה".
+export const FORM_LABEL = 'מילא טופס';
+export const inForms = (c) => isOpen(c) && !!c.form_at;
+
+// Someone who sent the details form already talked to him, so a fresh or closed inquiry opens
+// again as a conversation. The first-contact time is left alone, so response times stay true.
+export function markForm(c, at = nowIso(), text = 'מילא טופס פרטים') {
+  if (c.stage === 'new') c.stage = 'talking';
+  if (c.stage === 'lost') {
+    c.stage = 'talking';
+    c.lost_at = null;
+    c.lost_reason = '';
+  }
+  c.form_at = at;
+  addLog(c, text, at);
+}
 
 export function addLog(c, text, at = nowIso()) {
   c.log = [{ at, text }, ...(c.log || [])].slice(0, 200);

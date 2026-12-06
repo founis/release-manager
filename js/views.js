@@ -9,11 +9,11 @@ import {
 } from './util.js';
 import {
   STAGES, SOURCES, CHANNELS, PROBLEMS, LOST_REASONS, DROP_REASONS, paid, owed, isOpen, isWon, inProcess, isDone,
-  owedDays, owedDueDay, isDue, track, leadHeat, followupDue, needsNext, releaseFrom, paidEdit,
+  owedDays, owedDueDay, isDue, track, leadHeat, followupDue, needsNext, releaseFrom, paidEdit, inForms, FORM_LABEL,
 } from './model.js';
 import { products, productOf, productOptions, amounts, firstPay } from './products.js';
 
-export const VERSION = '4.4.0';
+export const VERSION = '4.5.3';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -68,16 +68,25 @@ function leadRow(c) {
   const isNew = c.stage === 'new';
   const due = followupDue(c);
   const heat = isNew ? leadHeat(c, state.cfg.alertMin) : due ? 'late' : '';
+  // When the inquiry came in is always on the row: beside the timer, or instead of the reminder.
+  const came = c.entered_at ? 'נכנסה ' + fmtMoment(c.entered_at) : '';
   let line;
-  if (isNew) line = timerChip(c);
-  else if (c.stage === 'lost') line = `<span class="tag">לא נסגר</span>${c.lost_reason ? ` <span class="small">${esc(c.lost_reason)}</span>` : ''}`;
-  else {
-    const tag = `<span class="tag ${c.stage === 'quoted' ? 'blue' : 'amber'}">${STAGES[c.stage]}${c.stage === 'quoted' && c.amount ? ' ' + money(c.amount) : ''}</span>`;
-    const fu = c.followup_at ? `<span class="small ${due ? 'late-tx' : ''}">לחזור ${esc(fmtMoment(c.followup_at))}</span>` : `<span class="small">פנה ${ago(c.entered_at)}</span>`;
+  let first = '';
+  if (isNew) line = timerChip(c) + (c.entered_at ? ` <span class="small">${esc(fmtMoment(c.entered_at))}</span>` : '');
+  else if (c.stage === 'lost') {
+    line = `<span class="tag">לא נסגר</span>${c.lost_reason ? ` <span class="small">${esc(c.lost_reason)}</span>` : ''}`;
+    first = came;
+  } else {
+    const tag = inForms(c)
+      ? `<span class="tag blue">${FORM_LABEL}</span>`
+      : `<span class="tag ${c.stage === 'quoted' ? 'blue' : 'amber'}">${STAGES[c.stage]}${c.stage === 'quoted' && c.amount ? ' ' + money(c.amount) : ''}</span>`;
+    const fu = c.followup_at ? `<span class="small ${due ? 'late-tx' : ''}">לחזור ${esc(fmtMoment(c.followup_at))}</span>` : `<span class="small">${esc(came)}</span>`;
+    if (c.followup_at) first = came;
     line = tag + ' ' + fu;
   }
+  const m = meta(first, c.problem, c.source);
   return `<div class="row ${heat === 'late' || heat === 'warm' ? heat : ''}" role="button" tabindex="0" data-act="open" data-id="${c.id}">
-    ${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="chipline">${line}</div>${c.problem || c.source ? `<div class="m">${meta(c.problem, c.source)}</div>` : ''}</div>
+    ${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="chipline">${line}</div>${m ? `<div class="m">${m}</div>` : ''}</div>
     ${isOpen(c) ? quick(c) : ''}
   </div>`;
 }
@@ -157,17 +166,41 @@ export function todayData() {
   const all = visible();
   const now = Date.now();
   const waiting = all.filter((c) => c.stage === 'new').sort((a, b) => a.entered_at.localeCompare(b.entered_at));
-  const followups = all.filter((c) => followupDue(c, now)).sort((a, b) => a.followup_at.localeCompare(b.followup_at));
+  // Filled the details form and waits for the payment to be written down (unless he set a reminder
+  // for later), and anyone already here who sent a form he has not looked at yet.
+  const formDay = (c) => c.form_at || c.form_pending_at || '';
+  const forms = all
+    .filter((c) => (inForms(c) && (!c.followup_at || followupDue(c, now))) || (c.form_pending_at && c.stage !== 'new' && !inForms(c)))
+    .sort((a, b) => formDay(a).localeCompare(formDay(b)));
+  const followups = all.filter((c) => followupDue(c, now) && !c.form_pending_at && !inForms(c)).sort((a, b) => a.followup_at.localeCompare(b.followup_at));
   const releases = all
     .filter((c) => isWon(c) && !c.released_on && c.release && daysUntil(c.release) <= state.cfg.remindDays)
     .sort((a, b) => a.release.localeCompare(b.release));
   const collect = all.filter(isDue).sort((a, b) => owedDays(b) - owedDays(a) || owed(b) - owed(a));
   const owedAll = all.filter(isWon).reduce((s, c) => s + owed(c), 0);
   const won = all.filter(isWon);
+  // Money that came in this month, by the day of each payment (same count as the money screen).
+  const month = monthKey(today());
+  const inMonth = won.flatMap((c) => c.payments || []).filter((p) => monthKey(p.day) === month).reduce((s, p) => s + (+p.amount || 0), 0);
   const noPrice = won.filter((c) => !(+c.amount > 0)).length;
   const noRelease = won.filter((c) => !c.release && !c.released_on);
   const noNext = all.filter(needsNext).length;
-  return { waiting, followups, releases, collect, owedAll, noPrice, noRelease, noNext };
+  return { waiting, forms, followups, releases, collect, owedAll, inMonth, noPrice, noRelease, noNext };
+}
+
+// A person who filled a form: where they stand, and how long ago the form came in.
+function formRow(c) {
+  const waitsPay = inForms(c);
+  const tag = isWon(c)
+    ? '<span class="tag green">לקוח</span>'
+    : waitsPay
+      ? `<span class="tag blue">${FORM_LABEL}</span>`
+      : `<span class="tag ${c.stage === 'quoted' ? 'blue' : 'amber'}">${STAGES[c.stage]}</span>`;
+  const when = waitsPay ? `<span class="small">${ago(c.form_at)}, מחכה לתשלום</span>` : `<span class="small">מילא טופס ${ago(c.form_pending_at)}</span>`;
+  return `<div class="row warm" role="button" tabindex="0" data-act="open" data-id="${c.id}">
+    ${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="chipline">${tag} ${when}</div><div class="m">${meta(c.entered_at ? 'פנה ' + fmtMoment(c.entered_at) : '', c.problem)}</div></div>
+    ${quick(c)}
+  </div>`;
 }
 
 // Inquiries with no next step, as one row that opens the quick tidy, one inquiry at a time.
@@ -192,7 +225,7 @@ function todoHtml(d) {
 export function urgentCount() {
   const d = todayData();
   const late = d.waiting.filter((c) => leadHeat(c, state.cfg.alertMin) === 'late').length;
-  return late + d.followups.length + d.collect.length + d.releases.filter((c) => daysUntil(c.release) <= 0).length;
+  return late + d.forms.length + d.followups.length + d.collect.length + d.releases.filter((c) => daysUntil(c.release) <= 0).length;
 }
 
 function greeting() {
@@ -208,6 +241,15 @@ function heroLine(d, collectSum) {
     const lead = n === 1 ? 'פנייה אחת מחכה לתשובה' : n + ' פניות מחכות לתשובה';
     const wait = n === 1 ? `היא מחכה ${since(first.entered_at)}` : `הראשונה מחכה ${since(first.entered_at)}`;
     return { say: `${lead}. ${wait}.`, go: first, goLabel: 'לפנייה של ' + who(first) };
+  }
+  if (d.forms.length) {
+    const n = d.forms.length;
+    const pay = d.forms.filter(inForms).length;
+    const say =
+      pay === n
+        ? n === 1 ? 'מישהו מילא טופס ומחכה שתרשום תשלום.' : n + ' אנשים מילאו טופס ומחכים שתרשום תשלום.'
+        : n === 1 ? 'מישהו מילא טופס ומחכה שתעבור עליו.' : n + ' אנשים מילאו טופס ומחכים שתעבור עליהם.';
+    return { say, go: d.forms[0], goLabel: 'לכרטיס של ' + who(d.forms[0]) };
   }
   if (d.followups.length) {
     const n = d.followups.length;
@@ -249,14 +291,16 @@ export function todayView() {
     <p class="say">${h.say}</p>
     ${h.go || h.goAttrs ? `<button class="go" ${h.goAttrs || `data-act="open" data-id="${h.go.id}"`}>${h.goLabel}${icon('arrow', 'xs')}</button>` : ''}
     <div class="kpis">
+      <button data-act="tab" data-tab="money" class="${collectSum ? 'hot' : ''}"><span class="v">${money(d.owedAll)}</span><span class="k">${collectSum ? 'כסף בחוץ, ' + money(collectSum) + ' לגבות עכשיו' : 'כסף בחוץ'}</span></button>
+      <button data-act="tab" data-tab="money"><span class="v">${money(d.inMonth)}</span><span class="k">נכנס החודש</span></button>
       <button data-act="tab" data-tab="leads" class="${lateLeads ? 'hot' : ''}"><span class="v">${d.waiting.length}</span><span class="k">מחכים לתשובה</span></button>
       <button data-act="tab" data-tab="clients"><span class="v">${d.releases.length}</span><span class="k">שחרורים קרובים</span></button>
-      <button data-act="tab" data-tab="money" class="${collectSum ? 'hot' : ''}"><span class="v">${money(d.owedAll)}</span><span class="k">${collectSum ? 'נשאר לגבות, ' + money(collectSum) + ' עכשיו' : 'נשאר לגבות'}</span></button>
     </div>
   </section>`;
 
   const people =
     section('מחכים לתשובה', d.waiting.map(leadRow), '', ['clock', 'red']) +
+    section('מילאו טופס', d.forms.map(formRow), '', ['inbox', 'blue']) +
     section('לחזור אליהם', d.followups.map(leadRow), '', ['bell', 'amber']);
   const accounts =
     section('שחרורים', d.releases.map((c) => clientRow(c)), '', ['calendar', 'blue']) +
@@ -275,9 +319,11 @@ export function todayView() {
 
 export function leadsView(filter, q) {
   const all = visible().filter((c) => !isWon(c));
-  const counts = { open: 0, new: 0, talking: 0, quoted: 0, lost: 0 };
+  // Each person counts in one place only: someone who filled the form is in "מילאו טופס".
+  const step = (c) => (inForms(c) ? 'form' : c.stage);
+  const counts = { open: 0, new: 0, talking: 0, quoted: 0, form: 0, lost: 0 };
   for (const c of all) {
-    counts[c.stage]++;
+    counts[step(c)] = (counts[step(c)] || 0) + 1;
     if (isOpen(c)) counts.open++;
   }
   const lateNew = all.some((c) => c.stage === 'new' && leadHeat(c, state.cfg.alertMin) === 'late');
@@ -286,12 +332,12 @@ export function leadsView(filter, q) {
   const filters =
     tally(
       'leads',
-      [['open', 'פתוחות', counts.open], ['new', 'מחכות לתשובה', counts.new, lateNew], ['talking', 'בשיחה', counts.talking], ['quoted', 'הצעת מחיר', counts.quoted]],
+      [['open', 'פתוחות', counts.open], ['new', 'מחכות לתשובה', counts.new, lateNew], ['talking', 'בשיחה', counts.talking], ['quoted', 'הצעת מחיר', counts.quoted], ['form', 'מילאו טופס', counts.form]],
       filter
-    ) +
+    ).replace('<div class="tally">', '<div class="tally t5">') +
     `<div class="tally-foot">${gone ? `<button class="pill" data-act="trash">נמחקו לאחרונה<span class="c">${gone}</span></button>` : ''}<button class="pill ${filter === 'lost' ? 'on' : ''}" data-act="filter" data-k="leads" data-v="lost" aria-pressed="${filter === 'lost'}">לא נסגרו<span class="c">${counts.lost}</span></button></div>` +
     (noNext && filter !== 'lost' && filter !== 'new' ? `<section class="sec"><div class="list">${tidyRow(noNext)}</div></section>` : '');
-  let list = all.filter((c) => (filter === 'open' ? isOpen(c) : c.stage === filter));
+  let list = all.filter((c) => (filter === 'open' ? isOpen(c) : step(c) === filter));
   const rank = { new: 0, talking: 1, quoted: 1 };
   list.sort((a, b) => {
     if (filter === 'lost') return (b.lost_at || '').localeCompare(a.lost_at || '');
@@ -305,14 +351,17 @@ export function leadsView(filter, q) {
     new: 'אין פניות שמחכות לתשובה.',
     talking: 'אין פניות בשיחה.',
     quoted: 'אין הצעות מחיר פתוחות.',
+    form: 'אין מי שמילא טופס ומחכה לתשלום. כשמישהו ממלא טופס פרטים בגוגל, הוא מגיע לכאן עד שתרשום שהוא שילם.',
     lost: 'אין פניות שלא נסגרו.',
   }[filter];
-  // All open leads: the ones nobody answered yet, beside the ones already in progress.
+  // All open leads: the ones nobody answered yet and the ones who filled the form (they wait for
+  // the payment), beside the ones still in a conversation.
   const body =
     filter === 'open'
       ? cols(
-          section('מחכות לתשובה', list.filter((c) => c.stage === 'new').map(leadRow), '', ['clock', 'red']),
-          section('בטיפול', list.filter((c) => c.stage !== 'new').map(leadRow), '', ['bell', 'amber'])
+          section('מחכות לתשובה', list.filter((c) => c.stage === 'new').map(leadRow), '', ['clock', 'red']) +
+            section('מילאו טופס, מחכים לתשלום', list.filter(inForms).map(leadRow), '', ['inbox', 'blue']),
+          section('בטיפול', list.filter((c) => c.stage !== 'new' && !inForms(c)).map(leadRow), '', ['bell', 'amber'])
         )
       : `<div class="sec list">${list.map(leadRow).join('')}</div>`;
   return (
@@ -521,6 +570,7 @@ export function numbersView(period) {
   const cohort = all.filter((c) => inRange(dayOf(c.entered_at)) && !c.legacy);
   const contacted = cohort.filter((c) => c.first_contact_at);
   const quoted = cohort.filter((c) => c.quoted_at || isWon(c));
+  const formC = cohort.filter((c) => c.form_at || isWon(c));
   const wonC = cohort.filter(isWon);
   const lostC = cohort.filter((c) => c.stage === 'lost');
   const closedIn = all.filter((c) => isWon(c) && inRange(dayOf(c.closed_at)));
@@ -551,7 +601,7 @@ export function numbersView(period) {
   const step = (lbl, n) => `<div class="fstep"><div class="lbl"><span>${lbl}</span><b>${n}${cohort.length ? ' (' + pct(n, cohort.length) + '%)' : ''}</b></div><div class="fbar"><i style="width:${pct(n, cohort.length)}%"></i></div></div>`;
   const funnel = cohort.length
     ? `<section class="sec">${secHead('מה קרה לפניות', ['inbox', 'blue'])}<div class="funnel">
-        ${step('נכנסו', cohort.length)}${step('דיברת איתם', contacted.length)}${step('קיבלו הצעת מחיר', quoted.length)}${step('הפכו ללקוחות', wonC.length)}
+        ${step('נכנסו', cohort.length)}${step('דיברת איתם', contacted.length)}${step('קיבלו הצעת מחיר', quoted.length)}${step('מילאו טופס', formC.length)}${step('הפכו ללקוחות', wonC.length)}
       </div>${lostC.length ? `<p class="note">${plural(lostC.length, 'פנייה אחת לא נסגרה', 'פניות לא נסגרו')}: ${reasonSummary(lostC)}</p>` : ''}</section>`
     : importedIn.length
       ? `<div class="sec list empty"><b>לא נרשמו פניות באפליקציה ב${label}</b>${plural(importedIn.length, 'לקוח אחד נכנס', 'לקוחות נכנסו')} מהטבלה "${esc(importedIn[0].imported_from)}". בטבלה יש רק מי שכבר הפך ללקוח, ולכן אין כאן אחוז סגירה או זמן תגובה.</div>`
@@ -693,10 +743,12 @@ export function caseSheet(c) {
 
   let flow = '';
   if (isOpen(c) || c.stage === 'lost') {
-    const st = ['new', 'talking', 'quoted']
-      .map((s) => `<button class="${c.stage === s ? 'on' : ''}" data-act="stage" data-id="${c.id}" data-v="${s}">${STAGES[s]}</button>`)
+    // The steps in his order: inquiry, conversation, quote, details form. Paying makes a client.
+    const at = inForms(c) ? 'form' : c.stage;
+    const st = ['new', 'talking', 'quoted', 'form']
+      .map((s) => `<button class="${at === s ? 'on' : ''}" data-act="stage" data-id="${c.id}" data-v="${s}">${s === 'form' ? FORM_LABEL : STAGES[s]}</button>`)
       .join('');
-    flow = `<div class="card"><h4>איפה הפנייה עומדת</h4><div class="stagebar" style="grid-template-columns:repeat(3,1fr);margin-top:0">${st}</div>
+    flow = `<div class="card"><h4>איפה הפנייה עומדת</h4><div class="stagebar" style="grid-template-columns:repeat(4,1fr);margin-top:0">${st}</div>
       <div class="actions"><button class="btn primary" data-act="win" data-id="${c.id}">${icon('check', 'sm')}שילם: העברה ללקוחות</button><button class="btn" data-act="lose" data-id="${c.id}">לא נסגר</button></div></div>`;
     if (isOpen(c) && c.stage !== 'new') {
       const fu = [['1h', 'בעוד שעה'], ['eve', 'הערב'], ['tmr', 'מחר בבוקר'], ['3d', 'בעוד 3 ימים']]
@@ -716,6 +768,7 @@ export function caseSheet(c) {
 
   const kv = [
     ['טלפון', c.phone ? `<a href="tel:${esc(c.phone)}" dir="ltr">${esc(fmtPhone(c.phone))}</a>` : ''],
+    ['מייל', c.email ? `<a href="mailto:${esc(c.email)}" dir="ltr">${esc(c.email)}</a>` : ''],
     ['בעיה', esc(c.problem)],
     ['מוצר', c.product ? esc(c.product.name) + (c.product.vat ? (c.vat === true ? ' · עם מע״מ' : c.vat === false ? ' · בלי מע״מ' : '') : '') + planWords(c) : ''],
     ['מקור', esc(c.source)],
@@ -737,13 +790,20 @@ export function caseSheet(c) {
         .join('')}</dl></div>`
     : '';
 
+  // A form that came in by itself and he has not looked at yet. What it said is in the notes.
+  const formNote = inForms(c)
+    ? `<div class="card"><h4>מילא טופס ${ago(c.form_at)}, מחכה לתשלום</h4><p class="hint" style="margin:0">מה שמילא כתוב בהערות למטה. כשהוא משלם, לוחצים למטה "שילם: העברה ללקוחות" ורושמים כמה שילם ואיך.</p></div>`
+    : c.form_pending_at
+    ? `<div class="card"><h4>מילא טופס ${ago(c.form_pending_at)}</h4><p class="hint" style="margin:0">מה שמילא כתוב בהערות למטה.</p><div class="actions"><button class="btn primary" data-act="formSeen" data-id="${c.id}">${icon('check', 'sm')}ראיתי</button></div></div>`
+    : '';
+
   const log = (c.log || []).slice(0, 30).map((l) => `<li><span class="x">${esc(l.text)}</span><span class="w">${esc(fmtMoment(l.at))}</span></li>`).join('');
   const undo = isWon(c) && !(c.payments || []).length ? `<button class="btn ghost" data-act="unwin" data-id="${c.id}">החזרה לפניות</button>` : '';
 
   return `<div class="grab"></div>
     <div class="sheet-h">${avatar(c)}<h3>${who(c)}</h3><button class="iconbtn" data-act="edit" data-id="${c.id}" aria-label="עריכת פרטים">${icon('edit')}</button><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
-    <div><span class="tag ${isWon(c) ? 'green' : c.stage === 'lost' ? '' : 'blue'}">${isWon(c) ? 'לקוח' : 'פנייה: ' + STAGES[c.stage]}</span> ${c.stage === 'new' ? timerChip(c) : ''}</div>
-    ${hero}${contact}${flow}
+    <div><span class="tag ${isWon(c) ? 'green' : c.stage === 'lost' ? '' : 'blue'}">${isWon(c) ? 'לקוח' : 'פנייה: ' + (inForms(c) ? FORM_LABEL : STAGES[c.stage])}</span> ${c.stage === 'new' ? timerChip(c) : ''}</div>
+    ${formNote}${hero}${contact}${flow}
     ${kv ? `<div class="card"><h4>פרטים</h4><dl class="kv">${kv}</dl>${!c.problem || !c.source ? `<button class="btn ghost" style="margin-top:10px;width:100%" data-act="edit" data-id="${c.id}">להשלים פרטים חסרים</button>` : ''}</div>` : `<div class="card"><button class="btn" style="width:100%" data-act="edit" data-id="${c.id}">להוסיף פרטים</button></div>`}
     ${pays}
     <div class="card"><h4>הערות</h4><textarea class="input" data-note="${c.id}" placeholder="מה סיכמתם, מה חסר, כל דבר שחשוב לזכור">${esc(c.notes)}</textarea></div>
@@ -1074,7 +1134,7 @@ export function settingsSheet(d) {
     <div class="sheet-h"><h3>הגדרות</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
     <div class="card"><h4>ענן</h4><p style="margin:0" class="${st === 'err' || st === 'login' ? 'late-tx' : ''}">${esc(lines[st])}</p>
       ${configured()
-        ? `${login}<div class="actions"><button class="btn" data-act="syncNow">לסנכרן עכשיו</button><button class="btn" data-act="copyConnect">קישור לחיבור טלפון</button></div>`
+        ? `${login}<div class="actions"><button class="btn" data-act="syncNow">לסנכרן עכשיו</button><button class="btn" data-act="copyConnect">כתובת האפליקציה למכשיר אחר</button></div>`
         : `<div class="field"><label for="s_code">קוד חיבור</label><input id="s_code" class="input" dir="ltr" data-draft="code" placeholder="הדבק כאן את קישור החיבור"></div><div class="actions"><button class="btn primary" data-act="connect">חיבור</button></div>`}
     </div>
     <div class="card"><h4>זמנים</h4>

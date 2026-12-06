@@ -103,6 +103,20 @@ export function remove(c) {
   commit(c);
 }
 
+// Cases that came in from outside (the forms inbox): stamped and saved here in one go.
+// The caller sends them to the cloud itself, so they skip the push hook.
+export function putMany(list) {
+  const at = nowIso();
+  for (const c of list) {
+    c.updated_at = at;
+    const i = state.cases.findIndex((x) => x.id === c.id);
+    if (i < 0) state.cases.unshift(c);
+    else state.cases[i] = c;
+  }
+  saveCases();
+  emit();
+}
+
 export function replaceAll(cases) {
   state.cases = cases;
   saveCases();

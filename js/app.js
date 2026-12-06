@@ -195,10 +195,12 @@ function waTemplates(c) {
 }
 
 // The first WhatsApp or call to a new lead counts as contact, so the timer stops by itself.
+// Writing or calling someone who filled a form also means he saw the form.
 function touch(c) {
   if (c.stage !== 'new') {
-    if (!c.first_contact_at) {
-      c.first_contact_at = nowIso();
+    if (!c.first_contact_at || c.form_pending_at) {
+      if (!c.first_contact_at) c.first_contact_at = nowIso();
+      c.form_pending_at = null;
       commit(c);
     }
     return;
@@ -244,9 +246,14 @@ function download(name, text, type) {
 
 function csv() {
   const cols = ['שם', 'טלפון', 'שלב', 'מקור', 'פנה דרך', 'בעיה', 'פנה ב', 'הפך ללקוח ב', 'מחיר', 'שולם', 'נשאר לגבות', 'לגבות ב', 'נחסם', 'צפי שחרור', 'שוחרר', 'עלות מול לין', 'שולם ללין', 'חשבונית של לין', 'סיבה שלא נסגר', 'הערות'];
-  const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  // A name from a website form could start like a formula; Excel then shows it as plain text.
+  const q = (v) => {
+    let t = String(v ?? '');
+    if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+    return '"' + t.replace(/"/g, '""') + '"';
+  };
   const rows = visible().map((c) =>
-    [c.name, c.phone, M.STAGES[c.stage], c.source, c.channel, c.problem, dayOf(c.entered_at), dayOf(c.closed_at), c.amount || '', M.paid(c) || '', M.owed(c) || '', M.owedDueDay(c) || (M.owed(c) ? 'בשחרור' : ''), c.blocked_on, c.release, c.released_on, c.lin_cost || '', c.lin_paid === true ? 'כן' : c.lin_paid === false ? 'לא' : '', c.lin_invoice || '', c.lost_reason, c.notes]
+    [c.name, c.phone, M.inForms(c) ? M.FORM_LABEL : M.STAGES[c.stage], c.source, c.channel, c.problem, dayOf(c.entered_at), dayOf(c.closed_at), c.amount || '', M.paid(c) || '', M.owed(c) || '', M.owedDueDay(c) || (M.owed(c) ? 'בשחרור' : ''), c.blocked_on, c.release, c.released_on, c.lin_cost || '', c.lin_paid === true ? 'כן' : c.lin_paid === false ? 'לא' : '', c.lin_invoice || '', c.lost_reason, c.notes]
       .map(q)
       .join(',')
   );
@@ -418,10 +425,25 @@ const actions = {
 
   stage(el) {
     const c = byId(el.dataset.id);
+    const v = el.dataset.v;
+    // "מילא טופס": he waits for the payment there, and leaves it by paying (or "לא נסגר").
+    if (v === 'form') {
+      if (M.inForms(c)) return;
+      M.markForm(c, nowIso(), 'סימנת שמילא טופס');
+      commit(c);
+      return toast('עבר ל"מילאו טופס". כשישלם, לוחצים "שילם"');
+    }
+    // A step back from the form takes him out of "מילאו טופס".
+    if (M.inForms(c)) {
+      c.form_at = null;
+      M.addLog(c, 'הוצא מ"מילאו טופס"');
+      if (c.stage === v) return commit(c);
+      if (v !== 'quoted') commit(c);
+    }
     // A quote always comes with its price.
-    if (el.dataset.v === 'quoted') return actions.quote(el);
-    if (c.stage === el.dataset.v) return;
-    M.setStage(c, el.dataset.v);
+    if (v === 'quoted') return actions.quote(el);
+    if (c.stage === v) return;
+    M.setStage(c, v);
     commit(c);
   },
   quote(el) {
@@ -438,6 +460,14 @@ const actions = {
     if (!amount && p && !p.vat) amount = amounts(p, false).total;
     if (!amount && !p) amount = state.cfg.prices[c.problem] || '';
     openSheet('quote', c.id, { amount, prod: p ? p.id : '', vat, fu: 'tmr' });
+  },
+  formSeen(el) {
+    const c = byId(el.dataset.id);
+    if (!c || !c.form_pending_at) return;
+    const was = c.form_pending_at;
+    c.form_pending_at = null;
+    commit(c);
+    toast('סימנתי שראית את הטופס', { label: 'ביטול', run: () => commit(Object.assign(c, { form_pending_at: was })) });
   },
   calcRelease(el) {
     const c = byId(el.dataset.id);
@@ -804,9 +834,9 @@ const actions = {
   async copyConnect() {
     try {
       await navigator.clipboard.writeText(connectLink());
-      toast('הקישור הועתק. פתח אותו בטלפון כדי לחבר אותו.');
+      toast('הכתובת הועתקה. פותחים אותה במכשיר השני ונכנסים עם האימייל והסיסמה.');
     } catch {
-      prompt('העתק את הקישור הזה ופתח אותו בטלפון:', connectLink());
+      prompt('הכתובת של האפליקציה. פותחים אותה במכשיר השני ונכנסים עם האימייל והסיסמה:', connectLink());
     }
   },
   async connect() {
@@ -985,17 +1015,9 @@ $('#fab').innerHTML = icon('plus') + '<span>פנייה חדשה</span>';
 renderView();
 lockScreen();
 
-if (!demo && location.hash.includes('connect=')) {
-  try {
-    const { url, key } = readConnectCode(location.hash);
-    history.replaceState(null, '', location.pathname);
-    connect(url, key).then((ok) =>
-      toast(ok ? 'הטלפון מחובר לענן' : cloud.status === 'login' ? 'מחובר לענן. עכשיו צריך להיכנס עם סיסמה בהגדרות' : 'החיבור נכשל')
-    );
-  } catch {
-    toast('קישור החיבור לא תקין');
-  }
-} else if (configured()) pull();
+// An old "connect" link opens the app and nothing more: the database is fixed, he only signs in.
+if (location.hash.includes('connect=')) history.replaceState(null, '', location.pathname);
+if (configured()) pull();
 
 if (state.cfg.migratedFrom && !state.cfg.migratedShown && !demo) {
   setCfg({ migratedShown: true });

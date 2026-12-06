@@ -1,0 +1,149 @@
+// Forms that come in by themselves: the website forms and the Google detail forms.
+// Each form waits in the cloud (table "inbox") until a device turns it into an inquiry here,
+// or adds it to the file of someone who is already here (same phone, else same email).
+// Pure logic: it gets the waiting forms and the cases, and returns the cases to save.
+import { newCase, addLog, markForm, isWon } from './model.js';
+import { normPhone } from './util.js';
+import { parseLead } from './parse.js';
+
+const text = (v, n = 600) => String(v ?? '').trim().slice(0, n);
+const isoOr = (v, fallback) => (v && !isNaN(Date.parse(v)) ? new Date(v).toISOString() : fallback);
+const phonesOf = (list) => [...new Set(list.map(normPhone).filter((p) => p.length >= 9))];
+
+// The kind of problem, from the form's own words (site choice, Google form name or platform).
+export function problemOf(...words) {
+  for (const w of words) {
+    if (!w) continue;
+    const p = parseLead(w).problem;
+    if (p) return p;
+  }
+  return 'אחר';
+}
+
+// Where a website inquiry came from, by the tracking the form keeps.
+export function siteSource(t = {}) {
+  const src = String(t.utm_source || '').toLowerCase();
+  if (t.gclid || t.gbraid || t.wbraid || /^(google|adwords)/.test(src)) return 'גוגל';
+  if (t.fbclid || /^(facebook|fb|instagram|ig|meta)/.test(src)) return 'פייסבוק / אינסטגרם';
+  if (/tiktok/.test(src)) return 'טיקטוק';
+  return 'אתר – לא ממומן';
+}
+
+// One form, in the same shape whatever it came from.
+function read(row) {
+  const p = row.payload || {};
+  const at = isoOr(p.at, isoOr(row.created_at, new Date().toISOString()));
+  if (row.source === 'gform') {
+    const tab = text(p.tab, 80);
+    const lines = [
+      'טופס פרטים בגוגל' + (tab ? ': ' + tab : ''),
+      p.platform ? 'פלטפורמה: ' + text(p.platform, 80) : '',
+      p.event_date ? 'תאריך: ' + text(p.event_date, 40) : '',
+      text(p.description, 500),
+    ].filter(Boolean);
+    return {
+      kind: 'gform',
+      at,
+      name: text(p.name, 80),
+      phones: phonesOf([].concat(p.phones || [], p.phone || [])),
+      email: text(p.email, 120).toLowerCase(),
+      problem: problemOf(p.platform, tab),
+      note: lines.join('\n'),
+      logText: 'מילא טופס פרטים' + (tab ? ': ' + tab : ''),
+    };
+  }
+  const lines = [
+    'טופס באתר' + (p.problem ? ': ' + text(p.problem, 200) : ''),
+    text(p.message, 500),
+    ...(Array.isArray(p.details) ? p.details.slice(0, 6).map((d) => text(d, 200)) : []),
+  ].filter(Boolean);
+  return {
+    kind: 'site',
+    at,
+    name: text(p.name, 80),
+    phones: phonesOf([p.phone || '']),
+    rawPhone: text(p.phone, 40),
+    email: text(p.email, 120).toLowerCase(),
+    problem: problemOf(p.problem, p.message),
+    source: siteSource(p.track || {}),
+    note: lines.join('\n'),
+    logText: 'מילא טופס באתר' + (p.problem ? ': ' + text(p.problem, 80) : ''),
+  };
+}
+
+const newest = (a, b) => (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0);
+
+// Someone who is already here: same phone first, then same email. Deleted cases never match.
+function findMatch(cases, f) {
+  const live = cases.filter((c) => !c.deleted);
+  for (const p of f.phones) {
+    const hit = live.filter((c) => normPhone(c.phone) === p).sort(newest)[0];
+    if (hit) return hit;
+  }
+  if (f.email) return live.filter((c) => (c.email || '').toLowerCase() === f.email).sort(newest)[0] || null;
+  return null;
+}
+
+// rows: waiting forms from the cloud, any order. cases: everything on this device, deleted too.
+// Returns the new and changed cases (copies), ready to be saved. A form already turned into a
+// case (its id is on a case, even a deleted one) is never taken twice.
+export function applyInbox(rows, cases) {
+  const seen = new Set();
+  for (const c of cases) for (const id of c.inbox_ids || []) seen.add(+id);
+  let work = [...cases];
+  const changed = new Map();
+
+  for (const row of [...rows].sort((a, b) => +a.id - +b.id)) {
+    const id = +row.id;
+    if (!id || seen.has(id) || (row.payload && row.payload.test)) continue;
+    seen.add(id);
+    const f = read(row);
+    const match = findMatch(work, f);
+
+    if (match) {
+      const c = changed.get(match.id) || JSON.parse(JSON.stringify(match));
+      if (f.kind === 'gform' && !isWon(c)) {
+        // The details form moves an inquiry on to "מילאו טופס", where it waits for the payment.
+        markForm(c, f.at, f.logText);
+      } else {
+        // A client who sent a form, or an inquiry that wrote again on the site: a flag on Today
+        // until he writes, calls or taps "ראיתי".
+        addLog(c, f.logText, f.at);
+        if (c.stage !== 'new') c.form_pending_at = f.at;
+      }
+      if (!c.name && f.name) c.name = f.name;
+      if (!c.email && f.email) c.email = f.email;
+      if ((!c.problem || c.problem === 'אחר') && f.problem !== 'אחר') c.problem = f.problem;
+      c.notes = (c.notes ? c.notes + '\n\n' : '') + f.note;
+      c.inbox_ids = [...(c.inbox_ids || []), id];
+      changed.set(c.id, c);
+      work = work.map((x) => (x.id === c.id ? c : x));
+      continue;
+    }
+
+    // Nobody with this phone or email: a new inquiry. A website form is a fresh inquiry that
+    // waits for an answer; a Google detail form comes from someone already in a conversation,
+    // so it goes straight to "מילאו טופס".
+    const site = f.kind === 'site';
+    const c = newCase({
+      id: 'in-' + id,
+      name: f.name,
+      phone: f.phones[0] || (site ? f.rawPhone : ''),
+      email: f.email,
+      stage: site ? 'new' : 'talking',
+      source: site ? f.source : '',
+      channel: site ? 'טופס באתר' : 'אחר',
+      problem: f.problem,
+      entered_at: f.at,
+      notes: f.note,
+      log: [{ at: f.at, text: site ? 'פנייה נכנסה מטופס באתר' : f.logText }],
+      inbox_ids: [id],
+      form_at: site ? null : f.at,
+      form_pending_at: null,
+      updated_at: f.at,
+    });
+    changed.set(c.id, c);
+    work = [c, ...work];
+  }
+  return [...changed.values()];
+}
