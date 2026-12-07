@@ -15,7 +15,7 @@ import { products, productOf, productOptions, amounts, firstPay } from './produc
 import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoiceCheck, searchWords, hasApi } from './casefile.js';
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT } from './shared.js';
 
-export const VERSION = '4.7.0';
+export const VERSION = '4.7.1';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -528,11 +528,13 @@ export function handledView(q) {
 // A month as he says it: "נובמבר", with the year only when it is not this year.
 const monthLabel = (m) => monthName(m) + (m.slice(0, 4) !== today().slice(0, 4) ? ' ' + m.slice(0, 4) : '');
 
-// The months that can be picked: from the first payment up to this month, newest first.
-function payMonths(pays) {
+// The months that can be picked: from the first payment or the first closed deal (whichever is
+// earlier) up to this month, newest first. A month with nothing in it still shows, with ₪0.
+function payMonths(pays, won) {
   const cur = monthKey(today());
   let first = cur;
   for (const p of pays) if (p.day && monthKey(p.day) < first) first = monthKey(p.day);
+  for (const c of won) if (c.closed_at && monthKey(c.closed_at) < first) first = monthKey(c.closed_at);
   const out = [];
   for (let k = cur; k >= first && out.length < 60; k = monthKey(addDays(k + '-01', -1))) out.push(k);
   return out;
@@ -543,8 +545,10 @@ export function moneyView(sel) {
   const won = all.filter(isWon);
   const pays = won.flatMap((c) => (c.payments || []).map((p) => ({ ...p, c })));
   // The month he picked (this month unless he chose another one).
-  const months = payMonths(pays);
+  const months = payMonths(pays, won);
   const cur = months[0];
+  // A month picked from the monthly bars may be older than the list: it is added, not ignored.
+  if (/^\d{4}-\d{2}$/.test(sel || '') && sel < cur && !months.includes(sel)) months.push(sel);
   const m = months.includes(sel) ? sel : cur;
   const inMonth = pays.filter((p) => monthKey(p.day) === m).sort((a, b) => b.day.localeCompare(a.day));
   const thisMonth = inMonth.reduce((s, p) => s + p.amount, 0);
