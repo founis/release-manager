@@ -10,13 +10,13 @@ import {
 import {
   STAGES, SOURCES, CHANNELS, PROBLEMS, LOST_REASONS, DROP_REASONS, paid, owed, isOpen, isWon, inProcess, isDone,
   owedDays, owedDueDay, isDue, track, leadHeat, followupDue, needsNext, releaseFrom, paidEdit, inForms, FORM_LABEL,
-  caseNo, personOf, caseState,
+  caseNo, personOf, caseState, personSizes,
 } from './model.js';
 import { products, productOf, productOptions, amounts, firstPay } from './products.js';
 import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoiceCheck, searchWords, hasApi } from './casefile.js';
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 
-export const VERSION = '4.8.1';
+export const VERSION = '4.8.2';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -70,6 +70,24 @@ const meta = (...parts) => parts.filter(Boolean).map(esc).join('  ·  ');
 // The inquiry number beside the name, in search results.
 const noMark = (c) => (caseNo(c) ? ` <span class="small">מס׳ ${caseNo(c)}</span>` : '');
 
+// "3 פניות" beside the name when the same person (phone or email) came more than once.
+// Counted once per drawing of the screen, then forgotten, so an edit is seen at the next drawing.
+let sizes = null;
+const manyMark = (c) => {
+  if (!sizes) {
+    sizes = personSizes(visible());
+    queueMicrotask(() => (sizes = null));
+  }
+  const n = sizes.get(c.id) || 1;
+  return n > 1 ? `<span class="tag">${n} פניות</span>` : '';
+};
+// The name line of a row. With the mark, a long name is shortened and the mark stays whole.
+const nameLine = (c, showNo) => {
+  const name = who(c) + (showNo === true ? noMark(c) : '');
+  const many = manyMark(c);
+  return many ? `<div class="t many"><span class="nm">${name}</span>${many}</div>` : `<div class="t">${name}</div>`;
+};
+
 function leadRow(c, showNo) {
   const isNew = c.stage === 'new';
   const due = followupDue(c);
@@ -92,7 +110,7 @@ function leadRow(c, showNo) {
   }
   const m = meta(first, c.problem, c.source);
   return `<div class="row ${heat === 'late' || heat === 'warm' ? heat : ''}" role="button" tabindex="0" data-act="open" data-id="${c.id}">
-    ${avatar(c)}<div class="main"><div class="t">${who(c)}${showNo === true ? noMark(c) : ''}</div><div class="chipline">${line}</div>${m ? `<div class="m">${m}</div>` : ''}</div>
+    ${avatar(c)}<div class="main">${nameLine(c, showNo)}<div class="chipline">${line}</div>${m ? `<div class="m">${m}</div>` : ''}</div>
     ${isOpen(c) ? quick(c) : ''}
   </div>`;
 }
@@ -120,7 +138,7 @@ function clientRow(c, handled, showNo) {
   if (handled && +c.lin_cost > 0)
     right += `<div class="small ${linPaid(c) ? '' : 'late-tx'}">${linPaid(c) ? 'לין: שולם' : 'לשלם ללין ' + money(c.lin_cost)}</div>`;
   return `<div class="row ${due ? 'late' : ''}" role="button" tabindex="0" data-act="open" data-id="${c.id}">
-    ${avatar(c)}<div class="main"><div class="t">${who(c)}${showNo === true ? noMark(c) : ''}</div><div class="m">${meta(c.problem, collectWhen(c))}</div></div>
+    ${avatar(c)}<div class="main">${nameLine(c, showNo)}<div class="m">${meta(c.problem, collectWhen(c))}</div></div>
     <div class="end">${right}</div>
     ${trackHtml(c)}
   </div>`;

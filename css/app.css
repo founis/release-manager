@@ -133,6 +133,9 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .row.warm::before { background: #f0a020; }
 .row .main { flex: 1; min-width: 0; }
 .row .t { font-weight: 600; font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .t.many { display: flex; align-items: center; gap: 6px; }
+.row .t.many .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row .t.many .tag { flex: none; }
 .row .m { color: var(--muted); font-size: 13px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .end { text-align: left; flex: none; }
 .chipline { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 4px; }

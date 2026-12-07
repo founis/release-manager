@@ -309,6 +309,39 @@ export function personOf(c, all) {
   return [...group].sort((a, b) => (b.entered_at || '').localeCompare(a.entered_at || ''));
 }
 
+// How many inquiries each person has, for all of them at once (the same grouping as personOf):
+// a map from case id to the size of its person's group. A case with no phone and no email is not in it.
+export function personSizes(all) {
+  const parent = new Map();
+  const find = (k) => {
+    let r = k;
+    while (parent.get(r) !== r) r = parent.get(r);
+    while (parent.get(k) !== r) {
+      const n = parent.get(k);
+      parent.set(k, r);
+      k = n;
+    }
+    return r;
+  };
+  for (const c of all) {
+    const ks = [phoneKey(c), mailKey(c)].filter(Boolean);
+    ks.forEach((k) => parent.has(k) || parent.set(k, k));
+    if (ks.length === 2 && find(ks[0]) !== find(ks[1])) parent.set(find(ks[0]), find(ks[1]));
+  }
+  const size = new Map();
+  const rootOf = new Map();
+  for (const c of all) {
+    const k = phoneKey(c) || mailKey(c);
+    if (!k) continue;
+    const r = find(k);
+    rootOf.set(c.id, r);
+    size.set(r, (size.get(r) || 0) + 1);
+  }
+  const out = new Map();
+  for (const [id, r] of rootOf) out.set(id, size.get(r));
+  return out;
+}
+
 // How one inquiry ended or where it stands, in a few words, for the client file.
 export function caseState(c) {
   if (isOpen(c)) return 'פנייה: ' + (inForms(c) ? FORM_LABEL : STAGES[c.stage]);
