@@ -124,6 +124,7 @@ function sheetHtml() {
   const d = sheet.draft;
   switch (sheet.kind) {
     case 'case': return c && !c.deleted ? V.caseSheet(c) : null;
+    case 'person': return c && !c.deleted ? V.personSheet(c) : null;
     case 'new': return V.newLeadSheet(d);
     case 'win': return V.winSheet(c, d);
     case 'quote': return V.quoteSheet(c, d);
@@ -313,10 +314,23 @@ function csv() {
   return '﻿' + [cols.map(q).join(','), ...rows].join('\r\n');
 }
 
+// Someone already here with this phone: a matter still running first, else the newest inquiry.
 function dupOf(phone) {
   const p = normPhone(phone);
   if (p.length < 9) return null;
-  return visible().find((c) => normPhone(c.phone) === p) || null;
+  const all = visible()
+    .filter((c) => normPhone(c.phone) === p)
+    .sort((a, b) => (b.entered_at || '').localeCompare(a.entered_at || ''));
+  return all.find(M.isRunning) || all[0] || null;
+}
+// What the new-inquiry form says about that person.
+function setDup(d) {
+  const dup = dupOf(d.phone);
+  d.dup = dup ? dup.name || dup.phone : '';
+  d.dupId = dup ? dup.id : '';
+  d.dupRunning = !!dup && M.isRunning(dup);
+  d.dupNo = dup ? M.caseNo(dup) : null;
+  d.dupN = dup ? M.personOf(dup, visible()).length : 0;
 }
 
 function applyParsed(found) {
@@ -336,9 +350,7 @@ function applyParsed(found) {
   }
   if (found.message) d.message = found.message;
   if (!d.channel) d.channel = 'וואטסאפ';
-  const dup = dupOf(d.phone);
-  d.dup = dup ? dup.name || dup.phone : '';
-  d.dupId = dup ? dup.id : '';
+  setDup(d);
   d.found = got.length ? 'מילאתי: ' + got.join(', ') + '. בדוק ושמור.' : 'לא מצאתי מספר בטקסט. אפשר להקליד אותו.';
   renderSheet();
 }
@@ -445,6 +457,25 @@ const actions = {
   },
   open(el) {
     openSheet('case', el.dataset.id);
+  },
+  // The client file: every inquiry of this person.
+  person(el) {
+    openSheet('person', el.dataset.id);
+  },
+  // A new inquiry for someone already here, with what is known about them filled in.
+  newFor(el) {
+    const c = byId(el.dataset.id);
+    if (!c) return;
+    const group = M.personOf(c, visible());
+    const d = {
+      state: 'פנייה חדשה, עוד לא דיברנו',
+      phone: c.phone || '',
+      name: (group.find((x) => x.name) || c).name || '',
+      email: (group.find((x) => x.email) || {}).email || '',
+      source: group.some(M.isWon) ? 'לקוח חוזר' : '',
+    };
+    setDup(d);
+    openSheet('new', null, d);
   },
   close() {
     // The client form opened from the tidy goes back to the tidy, not out of it.
@@ -833,7 +864,7 @@ const actions = {
     const d = sheet.draft;
     if (!d.phone && !d.name) return;
     const c = M.newCase({
-      name: (d.name || '').trim(), phone: normPhone(d.phone), channel: d.channel || '', source: d.source || '', problem: d.problem || '',
+      name: (d.name || '').trim(), phone: normPhone(d.phone), email: d.email || '', channel: d.channel || '', source: d.source || '', problem: d.problem || '',
       notes: d.message ? 'ההודעה הראשונה: ' + d.message.trim() : '',
     });
     if (d.state === 'כבר דיברנו' || d.state === 'כבר שילם') M.markContacted(c);
@@ -1081,11 +1112,7 @@ document.addEventListener('input', (e) => {
   }
   if (sheet && t.dataset.draft) {
     sheet.draft[t.dataset.draft] = t.value;
-    if (sheet.kind === 'new' && t.dataset.draft === 'phone') {
-      const dup = dupOf(t.value);
-      sheet.draft.dup = dup ? dup.name || dup.phone : '';
-      sheet.draft.dupId = dup ? dup.id : '';
-    }
+    if (sheet.kind === 'new' && t.dataset.draft === 'phone') setDup(sheet.draft);
     liveUpdate();
   }
 });
@@ -1185,7 +1212,7 @@ const typingInSheet = () => {
 };
 onChange(() => {
   renderView();
-  if (sheet && (sheet.kind === 'case' || sheet.kind === 'invoice') && !typingInSheet()) renderSheet();
+  if (sheet && (sheet.kind === 'case' || sheet.kind === 'person' || sheet.kind === 'invoice') && !typingInSheet()) renderSheet();
   else if (sheet && sheet.kind === 'settings') liveUpdate();
 });
 

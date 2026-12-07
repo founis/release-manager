@@ -1,6 +1,6 @@
 // The business model: one record ("case") per person who contacted the business,
 // from the first message until the account is released and fully paid.
-import { today, daysBetween, daysUntil, dayOf, minutesSince, addDays, nowIso, uid } from './util.js';
+import { today, daysBetween, daysUntil, dayOf, minutesSince, addDays, nowIso, uid, normPhone } from './util.js';
 
 // Two kinds of record: an inquiry (new, talking, quoted, lost) and a client. An inquiry
 // becomes a client only when he pays; the stored value stays 'won'.
@@ -268,4 +268,52 @@ export function fromLegacy(o) {
     updated_at: o.updated_at || at,
     legacy: true,
   });
+}
+
+// ---------- One person, every inquiry ----------
+// Each inquiry has its own number. The server gives it when the inquiry is first saved there, so
+// two devices never give the same number; until then the inquiry has none.
+export const caseNo = (c) => (c && +c.no > 0 ? +c.no : null);
+
+// A matter still running: an inquiry in progress, or a client not yet released or not fully paid.
+// A form from the same person goes into it. Anything after a finished matter is a new inquiry.
+export const isRunning = (c) => isOpen(c) || (isWon(c) && !isDone(c));
+
+const phoneKey = (c) => {
+  const p = normPhone(c.phone);
+  return p.length >= 9 ? 'p' + p : '';
+};
+const mailKey = (c) => {
+  const m = String(c.email || '').trim().toLowerCase();
+  return m.includes('@') ? 'm' + m : '';
+};
+
+// Everyone who is the same person as c: the same phone or the same email, also through another
+// inquiry (phone on one, email on both). Newest inquiry first. Deleted ones are not passed in.
+export function personOf(c, all) {
+  const group = new Set([c]);
+  const keys = new Set([phoneKey(c), mailKey(c)].filter(Boolean));
+  let grew = keys.size > 0;
+  while (grew) {
+    grew = false;
+    for (const x of all) {
+      if (group.has(x)) continue;
+      const k = [phoneKey(x), mailKey(x)].filter(Boolean);
+      if (k.some((y) => keys.has(y))) {
+        group.add(x);
+        k.forEach((y) => keys.add(y));
+        grew = true;
+      }
+    }
+  }
+  return [...group].sort((a, b) => (b.entered_at || '').localeCompare(a.entered_at || ''));
+}
+
+// How one inquiry ended or where it stands, in a few words, for the client file.
+export function caseState(c) {
+  if (isOpen(c)) return 'פנייה: ' + (inForms(c) ? FORM_LABEL : STAGES[c.stage]);
+  if (c.stage === 'lost') return 'לא נסגר' + (c.lost_reason ? ': ' + c.lost_reason : '');
+  if (isDone(c)) return 'טופל';
+  if (c.released_on) return 'שוחרר, נשאר לגבות';
+  return 'לקוח, בטיפול';
 }

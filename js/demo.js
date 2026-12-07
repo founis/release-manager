@@ -57,6 +57,12 @@ export function demoCases() {
   won({ name: 'אלון רביבו', source: 'לקוח חוזר', channel: 'שיחה', problem: 'עמוד עסקי', amount: 2200, entered_at: daysAgo(95), blocked_on: addDays(today(), -95), release: addDays(today(), -35), released_on: addDays(today(), -34) }, [[2200, addDays(today(), -34), 'העברה']]);
   won({ name: 'תמר אוחיון', source: 'גוגל', channel: 'וואטסאפ', problem: 'וואטסאפ נחסם', amount: 1200, entered_at: daysAgo(125), blocked_on: addDays(today(), -125), release: addDays(today(), -65), released_on: addDays(today(), -64) }, [[1200, addDays(today(), -64), 'ביט']]);
 
+  // A client from four months ago who wrote again today: two inquiries in one client file.
+  const back = L.find((c) => c.name === 'תמר אוחיון');
+  add({ name: 'תמר אוחיון', phone: back.phone, source: 'לקוח חוזר', channel: 'וואטסאפ', problem: 'אינסטגרם', entered_at: minsAgo(22) });
+
+  // Inquiry numbers in the order the inquiries came in. In the real app the server gives them.
+  [...L].sort((a, b) => a.entered_at.localeCompare(b.entered_at)).forEach((c, i) => (c.no = 1001 + i));
   return L;
 }
 

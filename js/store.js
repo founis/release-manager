@@ -139,6 +139,23 @@ export function putMany(list) {
   emit();
 }
 
+// Inquiry numbers come from the server after a save. A number changes nothing else, so it is
+// kept without a new stamp and without sending the case again.
+export function setNumbers(rows) {
+  let changed = false;
+  for (const r of rows || []) {
+    const c = byId(r.id);
+    if (c && +r.no > 0 && c.no !== +r.no) {
+      c.no = +r.no;
+      changed = true;
+    }
+  }
+  if (changed) {
+    saveCases();
+    emit();
+  }
+}
+
 export function replaceAll(cases) {
   state.cases = cases;
   saveCases();

@@ -10,12 +10,13 @@ import {
 import {
   STAGES, SOURCES, CHANNELS, PROBLEMS, LOST_REASONS, DROP_REASONS, paid, owed, isOpen, isWon, inProcess, isDone,
   owedDays, owedDueDay, isDue, track, leadHeat, followupDue, needsNext, releaseFrom, paidEdit, inForms, FORM_LABEL,
+  caseNo, personOf, caseState,
 } from './model.js';
 import { products, productOf, productOptions, amounts, firstPay } from './products.js';
 import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoiceCheck, searchWords, hasApi } from './casefile.js';
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 
-export const VERSION = '4.7.4';
+export const VERSION = '4.8.0';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -66,7 +67,10 @@ export function trackHtml(c) {
 
 const meta = (...parts) => parts.filter(Boolean).map(esc).join('  ·  ');
 
-function leadRow(c) {
+// The inquiry number beside the name, in search results.
+const noMark = (c) => (caseNo(c) ? ` <span class="small">מס׳ ${caseNo(c)}</span>` : '');
+
+function leadRow(c, showNo) {
   const isNew = c.stage === 'new';
   const due = followupDue(c);
   const heat = isNew ? leadHeat(c, state.cfg.alertMin) : due ? 'late' : '';
@@ -88,7 +92,7 @@ function leadRow(c) {
   }
   const m = meta(first, c.problem, c.source);
   return `<div class="row ${heat === 'late' || heat === 'warm' ? heat : ''}" role="button" tabindex="0" data-act="open" data-id="${c.id}">
-    ${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="chipline">${line}</div>${m ? `<div class="m">${m}</div>` : ''}</div>
+    ${avatar(c)}<div class="main"><div class="t">${who(c)}${showNo === true ? noMark(c) : ''}</div><div class="chipline">${line}</div>${m ? `<div class="m">${m}</div>` : ''}</div>
     ${isOpen(c) ? quick(c) : ''}
   </div>`;
 }
@@ -103,7 +107,7 @@ function collectWhen(c) {
 
 // Every client row says how much is left to collect, out of what, so a debt cannot hide.
 // In "תיקים שטופלו" (handled) the row also says whether Lin was paid for the case.
-function clientRow(c, handled) {
+function clientRow(c, handled, showNo) {
   const o = owed(c);
   const p = paid(c);
   const price = +c.amount || 0;
@@ -116,32 +120,34 @@ function clientRow(c, handled) {
   if (handled && +c.lin_cost > 0)
     right += `<div class="small ${linPaid(c) ? '' : 'late-tx'}">${linPaid(c) ? 'לין: שולם' : 'לשלם ללין ' + money(c.lin_cost)}</div>`;
   return `<div class="row ${due ? 'late' : ''}" role="button" tabindex="0" data-act="open" data-id="${c.id}">
-    ${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="m">${meta(c.problem, collectWhen(c))}</div></div>
+    ${avatar(c)}<div class="main"><div class="t">${who(c)}${showNo === true ? noMark(c) : ''}</div><div class="m">${meta(c.problem, collectWhen(c))}</div></div>
     <div class="end">${right}</div>
     ${trackHtml(c)}
   </div>`;
 }
 
-// Search over inquiries and clients together: name, phone, email, the account email we opened,
-// the account link and Lin's invoice number.
+// Search over inquiries and clients together: name, phone, email, the inquiry number, the account
+// email we opened, the account link and Lin's invoice number. The inquiry with that number comes first.
 function searchHits(q) {
   const s = q.trim().toLowerCase();
   const digits = s.replace(/\D/g, '');
+  const isNo = (c) => !!digits && String(caseNo(c) || '') === digits;
   return visible()
     .filter(
       (c) =>
         (c.name || '').toLowerCase().includes(s) ||
+        isNo(c) ||
         (digits.length >= 3 && (c.phone || '').replace(/\D/g, '').includes(digits)) ||
         (s.length >= 3 && searchWords(c).includes(s))
     )
-    .sort((a, b) => (b.entered_at || '').localeCompare(a.entered_at || ''));
+    .sort((a, b) => isNo(b) - isNo(a) || (b.entered_at || '').localeCompare(a.entered_at || ''));
 }
 const searchBox = (q) =>
-  `<div class="searchbox">${icon('search', 'sm')}<input class="search" type="search" placeholder="חיפוש: שם, טלפון, מייל או מספר חשבונית" value="${esc(q || '')}" data-input="q" aria-label="חיפוש"></div>`;
+  `<div class="searchbox">${icon('search', 'sm')}<input class="search" type="search" placeholder="חיפוש: שם, טלפון, מייל, מספר פנייה או חשבונית" value="${esc(q || '')}" data-input="q" aria-label="חיפוש"></div>`;
 const searchResults = (q) => {
   const hits = searchHits(q);
   return hits.length
-    ? `<div class="sec list">${hits.map((c) => (isWon(c) ? clientRow(c) : leadRow(c))).join('')}</div>`
+    ? `<div class="sec list">${hits.map((c) => (isWon(c) ? clientRow(c, false, true) : leadRow(c, true))).join('')}</div>`
     : '<div class="sec list empty">לא נמצא אף אחד לפי מה שהוקלד.</div>';
 };
 
@@ -893,14 +899,78 @@ export function caseSheet(c) {
 
   return `<div class="grab"></div>
     <div class="sheet-h">${avatar(c)}<h3>${who(c)}</h3><button class="iconbtn" data-act="edit" data-id="${c.id}" aria-label="עריכת פרטים">${icon('edit')}</button><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
-    <div><span class="tag ${isWon(c) ? 'green' : c.stage === 'lost' ? '' : 'blue'}">${isWon(c) ? 'לקוח' : 'פנייה: ' + (inForms(c) ? FORM_LABEL : STAGES[c.stage])}</span> ${c.stage === 'new' ? timerChip(c) : ''}</div>
-    ${formNote}${hero}${contact}${flow}
+    <div><span class="tag ${isWon(c) ? 'green' : c.stage === 'lost' ? '' : 'blue'}">${isWon(c) ? 'לקוח' : 'פנייה: ' + (inForms(c) ? FORM_LABEL : STAGES[c.stage])}</span> ${caseNo(c) ? `<span class="tag">פנייה מס׳ ${caseNo(c)}</span> ` : ''}${c.stage === 'new' ? timerChip(c) : ''}</div>
+    ${formNote}${hero}${contact}${personCard(c)}${flow}
     ${kv ? `<div class="card"><h4>פרטים</h4><dl class="kv">${kv}</dl>${!c.problem || !c.source ? `<button class="btn ghost" style="margin-top:10px;width:100%" data-act="edit" data-id="${c.id}">להשלים פרטים חסרים</button>` : ''}</div>` : `<div class="card"><button class="btn" style="width:100%" data-act="edit" data-id="${c.id}">להוסיף פרטים</button></div>`}
     ${acctCard(c)}${isWon(c) ? linCard(c) : ''}${docsCard(c)}
     ${pays}
     <div class="card"><h4>הערות</h4><textarea class="input" data-note="${c.id}" placeholder="מה סיכמתם, מה חסר, כל דבר שחשוב לזכור">${esc(c.notes)}</textarea></div>
     <div class="card"><h4>מה קרה עד עכשיו</h4><ul class="timeline">${log}</ul></div>
     <div class="actions">${undo}<button class="btn danger ghost" data-act="delete" data-id="${c.id}">מחיקת ${isWon(c) ? 'הלקוח' : 'הפנייה'}</button></div>`;
+}
+
+// ---------- One person, every inquiry (תיק לקוח) ----------
+
+const timesWord = (n) => (n === 1 ? 'פעם אחת' : n + ' פעמים');
+
+// On an inquiry's card: how many inquiries this person made, and the way into the client file.
+function personCard(c) {
+  if (!c.phone && !c.email) return '';
+  const group = personOf(c, visible());
+  const won = group.filter(isWon).length;
+  const paidAll = group.reduce((s, x) => s + paid(x), 0);
+  const line =
+    group.length === 1
+      ? 'זו הפנייה הראשונה שלו.'
+      : `${group.length} פניות.${won ? ' לקוח ' + timesWord(won) + (paidAll ? ', שילם עד היום ' + money(paidAll) : '') + '.' : ''}`;
+  return `<div class="card"><h4>תיק הלקוח</h4><p class="hint" style="margin:0">${line}</p>
+    <div class="actions"><button class="btn" data-act="person" data-id="${c.id}">לפתוח את תיק הלקוח</button></div></div>`;
+}
+
+// One inquiry in the client file: its number, when, what, where it stands, and its money.
+function personRow(c) {
+  let end = '';
+  if (isWon(c)) {
+    const o = owed(c);
+    end = `<div class="big">${money(+c.amount || 0)}</div><div class="small ${o > 0 && isDue(c) ? 'late-tx' : ''}">${o > 0 ? 'נשאר ' + money(o) : 'שולם'}</div>`;
+  } else if (c.stage === 'quoted' && +c.amount > 0) end = `<div class="small">הצעה ${money(c.amount)}</div>`;
+  const title = (caseNo(c) ? 'מס׳ ' + caseNo(c) + '  ·  ' : '') + (c.problem || 'בלי סוג בעיה');
+  return `<div class="row" role="button" tabindex="0" data-act="open" data-id="${c.id}">
+    ${avatar(c)}<div class="main"><div class="t">${esc(title)}</div><div class="m">${meta(fmtDay(dayOf(c.entered_at)), caseState(c))}</div></div>
+    <div class="end">${end}</div></div>`;
+}
+
+// The client file: the person, the totals, and every inquiry they ever made, newest first.
+export function personSheet(c) {
+  const group = personOf(c, visible());
+  const named = group.find((x) => x.name) || c;
+  const withPhone = group.find((x) => x.phone);
+  const email = (group.find((x) => x.email) || {}).email || '';
+  const first = group[group.length - 1];
+  const won = group.filter(isWon).length;
+  const paidAll = group.reduce((s, x) => s + paid(x), 0);
+  const owedAll = group.reduce((s, x) => s + owed(x), 0);
+  const contact = withPhone
+    ? `<div class="actions"><button class="btn wa" data-act="wa" data-id="${withPhone.id}">${icon('wa', 'sm')}וואטסאפ</button><button class="btn" data-act="call" data-id="${withPhone.id}">${icon('phone', 'sm')}חיוג</button></div>`
+    : '';
+  const kv = [
+    ['טלפון', withPhone ? `<a href="tel:${esc(withPhone.phone)}" dir="ltr">${esc(fmtPhone(withPhone.phone))}</a>` : ''],
+    ['מייל', email ? `<a href="mailto:${esc(email)}" dir="ltr">${esc(email)}</a>` : ''],
+    ['פנה לראשונה', first.entered_at ? fmtDay(dayOf(first.entered_at)) : ''],
+    ['פניות', group.length + (won ? ', לקוח ' + timesWord(won) : '')],
+    ['שילם עד היום', paidAll ? money(paidAll) : ''],
+    ['נשאר לגבות', owedAll ? `<span class="late-tx">${money(owedAll)}</span>` : ''],
+  ]
+    .filter(([, v]) => v)
+    .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`)
+    .join('');
+  return `<div class="grab"></div>
+    <div class="sheet-h">${avatar(named)}<h3>${who(named)}</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
+    <div><span class="tag">תיק לקוח</span></div>
+    ${contact}
+    <div class="card"><h4>פרטים</h4><dl class="kv">${kv}</dl></div>
+    <section class="sec"><div class="sec-h"><h2>כל הפניות</h2><span class="n">${group.length}</span></div><div class="list">${group.map(personRow).join('')}</div></section>
+    <div class="actions"><button class="btn" data-act="newFor" data-id="${(withPhone || c).id}">${icon('plus', 'sm')}פנייה חדשה ללקוח הזה</button></div>`;
 }
 
 // ---------- The full client file: account, Lin, documents ----------
@@ -1130,6 +1200,15 @@ function planBox(c, d, amount) {
   return `<div class="card" data-live="plan"><p style="margin:0">${lines.join('<br>')}</p></div>`;
 }
 
+// Someone with this phone is already here. A matter still running is better continued than
+// opened twice; after a finished one, saving opens a new inquiry in the same client file.
+function dupBox(d) {
+  const linkStyle = 'color:inherit;font-weight:600;text-decoration:underline';
+  return d.dupRunning
+    ? `<div class="warnbox">יש לו פנייה פתוחה${d.dupNo ? ' (מס׳ ' + d.dupNo + ')' : ''}: ${esc(d.dup)}. כדאי להמשיך בה ולא לפתוח עוד אחת. <button class="link" data-act="open" data-id="${d.dupId}" style="${linkStyle}">לפתוח אותה</button></div>`
+    : `<div class="warnbox">${esc(d.dup)} כבר פנה בעבר (${plural(d.dupN, 'פנייה אחת', 'פניות')}). השמירה פותחת לו פנייה חדשה באותו תיק לקוח. <button class="link" data-act="person" data-id="${d.dupId}" style="${linkStyle}">לפתוח את תיק הלקוח</button></div>`;
+}
+
 export function newLeadSheet(d) {
   return `<div class="grab"></div>
     <div class="sheet-h"><h3>פנייה חדשה</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
@@ -1137,7 +1216,7 @@ export function newLeadSheet(d) {
     <p class="hint">העתק בוואטסאפ את המספר או את ההודעה, ולחץ כאן. המספר, השם וסוג הבעיה יתמלאו לבד.</p>
     ${d.found ? `<div class="found">${esc(d.found)}</div>` : ''}
     <div class="field"><label for="f_phone">טלפון</label><input id="f_phone" class="input big" type="tel" inputmode="tel" autocomplete="off" data-draft="phone" value="${esc(d.phone || '')}" placeholder="050-0000000"></div>
-    <div data-live="dup">${d.dup ? `<div class="warnbox">המספר הזה כבר קיים: ${esc(d.dup)}. <button class="link" data-act="open" data-id="${d.dupId}" style="color:inherit;font-weight:600;text-decoration:underline">לפתוח אותו</button></div>` : ''}</div>
+    <div data-live="dup">${d.dup ? dupBox(d) : ''}</div>
     <div class="field"><label for="f_name">שם (לא חובה)</label><input id="f_name" class="input" data-draft="name" value="${esc(d.name || '')}" autocomplete="off"></div>
     <div class="field"><label>פנה דרך</label>${chips('channel', CHANNELS, d.channel)}</div>
     <div class="field"><label>מאיפה הגיע</label>${chips('source', SOURCES, d.source)}</div>

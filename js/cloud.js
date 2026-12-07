@@ -1,7 +1,7 @@
 // Cloud sync with the business's own database (Supabase, table "cases").
 // Each case is stored whole; the newest edit wins. Deletions are kept as a flag so
 // another device cannot bring a deleted case back.
-import { state, setCfg, replaceAll, putMany, refresh, setPushHook, setProductsHook, currentSession } from './store.js';
+import { state, setCfg, replaceAll, putMany, refresh, setPushHook, setProductsHook, currentSession, setNumbers } from './store.js';
 import { fromLegacy } from './model.js';
 import { nowIso } from './util.js';
 import { applyInbox } from './inbox.js';
@@ -100,17 +100,39 @@ export async function headers(extra = {}) {
 
 // ---------- Sync ----------
 
+// The inquiry number lives in its own column ("no"), filled by the server, and is never sent from
+// here, so no device can overwrite it. Until a sync shows the column exists, nothing asks for it.
 const toRow = (c) => ({ id: c.id, data: c, updated_at: c.updated_at, deleted: !!c.deleted });
+let hasNo = null;
+const noOf = (r) => (+r.no > 0 ? +r.no : null);
 
 async function upsert(cases) {
   if (!cases.length) return;
-  const res = await fetch(base() + '/rest/v1/cases', {
+  const res = await fetch(base() + '/rest/v1/cases' + (hasNo ? '?select=id,no' : ''), {
     method: 'POST',
-    headers: await headers({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
+    headers: await headers({ Prefer: 'resolution=merge-duplicates,' + (hasNo ? 'return=representation' : 'return=minimal') }),
     body: JSON.stringify(cases.map(toRow)),
   });
   if (res.status === 401 || res.status === 403) throw Object.assign(new Error('login'), { login: true });
   if (!res.ok) throw new Error('שמירה בענן נכשלה (' + res.status + ')');
+  // A new inquiry gets its number right away.
+  if (hasNo) setNumbers(await res.json().catch(() => []));
+}
+
+// The list of cases, with the number column once the server has it.
+async function fetchCases() {
+  const url = (withNo) => base() + '/rest/v1/cases?select=id,' + (withNo ? 'no,' : '') + 'data,updated_at,deleted&limit=10000&order=updated_at.desc';
+  if (hasNo !== false) {
+    const res = await fetch(url(true), { headers: await headers() });
+    if (res.status !== 400) {
+      if (res.ok) hasNo = true;
+      return res;
+    }
+    const err = await res.clone().json().catch(() => ({}));
+    if (err.code !== '42703') return res;
+    hasNo = false; // no number column on the server yet: everything else works as before
+  }
+  return fetch(url(false), { headers: await headers() });
 }
 
 let pushTimer = null;
@@ -152,9 +174,7 @@ export async function pull() {
   pulling = true;
   try {
     // 1. Everything that needs the network is fetched first.
-    const res = await fetch(base() + '/rest/v1/cases?select=id,data,updated_at,deleted&limit=10000&order=updated_at.desc', {
-      headers: await headers(),
-    });
+    const res = await fetchCases();
     if (res.status === 401 || res.status === 403) throw Object.assign(new Error('login'), { login: true });
     if (!res.ok) throw new Error('הענן לא עונה (' + res.status + ')');
     const rows = await res.json();
@@ -167,7 +187,10 @@ export async function pull() {
     const toSend = [];
     for (const r of rows) {
       const remote = { ...r.data, id: r.id, updated_at: r.updated_at, deleted: !!r.deleted };
+      if (noOf(r)) remote.no = noOf(r);
       const mine = local.get(r.id);
+      // The server's number counts in both cases, also when the copy here is newer.
+      if (mine && noOf(r)) mine.no = noOf(r);
       if (mine && stamp(mine) > stamp(remote)) {
         merged.set(r.id, mine);
         toSend.push(mine);

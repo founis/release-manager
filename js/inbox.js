@@ -1,8 +1,9 @@
 // Forms that come in by themselves: the website forms and the Google detail forms.
 // Each form waits in the cloud (table "inbox") until a device turns it into an inquiry here,
-// or adds it to the file of someone who is already here (same phone, else same email).
+// or adds it to a matter still running for the same person (same phone, else same email).
+// A person whose earlier matter is finished gets a new inquiry with its own number.
 // Pure logic: it gets the waiting forms and the cases, and returns the cases to save.
-import { newCase, addLog, markForm, isWon } from './model.js';
+import { newCase, addLog, markForm, isWon, isRunning, caseNo } from './model.js';
 import { normPhone } from './util.js';
 import { parseLead } from './parse.js';
 
@@ -73,14 +74,24 @@ function read(row) {
 
 const newest = (a, b) => (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0);
 
-// Someone who is already here: same phone first, then same email. Deleted cases never match.
-function findMatch(cases, f) {
+// Everyone already here for this person: same phone first, then same email, newest first.
+// Deleted cases never match.
+function findAll(cases, f) {
   const live = cases.filter((c) => !c.deleted);
   for (const p of f.phones) {
-    const hit = live.filter((c) => normPhone(c.phone) === p).sort(newest)[0];
-    if (hit) return hit;
+    const hit = live.filter((c) => normPhone(c.phone) === p);
+    if (hit.length) return hit.sort(newest);
   }
-  if (f.email) return live.filter((c) => (c.email || '').toLowerCase() === f.email).sort(newest)[0] || null;
+  if (f.email) return live.filter((c) => (c.email || '').toLowerCase() === f.email).sort(newest);
+  return [];
+}
+
+// The record a form belongs to: a matter of this person still running. A details form also brings
+// back the person's last inquiry if it did not close. Anything else starts a new inquiry.
+function findMatch(all, f) {
+  const running = all.find(isRunning);
+  if (running) return running;
+  if (f.kind === 'gform' && all[0] && all[0].stage === 'lost') return all[0];
   return null;
 }
 
@@ -98,7 +109,8 @@ export function applyInbox(rows, cases) {
     if (!id || seen.has(id) || (row.payload && row.payload.test)) continue;
     seen.add(id);
     const f = read(row);
-    const match = findMatch(work, f);
+    const before = findAll(work, f);
+    const match = findMatch(before, f);
 
     if (match) {
       const c = changed.get(match.id) || JSON.parse(JSON.stringify(match));
@@ -121,22 +133,25 @@ export function applyInbox(rows, cases) {
       continue;
     }
 
-    // Nobody with this phone or email: a new inquiry. A website form is a fresh inquiry that
-    // waits for an answer; a Google detail form comes from someone already in a conversation,
-    // so it goes straight to "מילאו טופס".
+    // A new inquiry: nobody with this phone or email, or a person whose earlier matter is finished.
+    // A website form is a fresh inquiry that waits for an answer; a Google detail form comes from
+    // someone already in a conversation, so it goes straight to "מילאו טופס".
     const site = f.kind === 'site';
+    const prev = before[0] || null;
+    const back = prev ? 'פנייה חוזרת' + (caseNo(prev) ? ' (הקודמת: מס׳ ' + caseNo(prev) + ')' : '') : '';
+    const first = site ? 'פנייה נכנסה מטופס באתר' : f.logText;
     const c = newCase({
       id: 'in-' + id,
-      name: f.name,
-      phone: f.phones[0] || (site ? f.rawPhone : ''),
-      email: f.email,
+      name: f.name || (prev && prev.name) || '',
+      phone: f.phones[0] || (site ? f.rawPhone : '') || (prev && prev.phone) || '',
+      email: f.email || (prev && prev.email) || '',
       stage: site ? 'new' : 'talking',
-      source: site ? f.source : '',
+      source: site ? f.source : prev && before.some(isWon) ? 'לקוח חוזר' : '',
       channel: site ? 'טופס באתר' : 'אחר',
       problem: f.problem,
       entered_at: f.at,
       notes: f.note,
-      log: [{ at: f.at, text: site ? 'פנייה נכנסה מטופס באתר' : f.logText }],
+      log: [{ at: f.at, text: back ? first + '. ' + back : first }],
       inbox_ids: [id],
       form_at: site ? null : f.at,
       form_pending_at: null,
