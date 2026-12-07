@@ -1,7 +1,7 @@
 // Cloud sync with the business's own database (Supabase, table "cases").
 // Each case is stored whole; the newest edit wins. Deletions are kept as a flag so
 // another device cannot bring a deleted case back.
-import { state, setCfg, replaceAll, putMany, refresh, setPushHook, setProductsHook } from './store.js';
+import { state, setCfg, replaceAll, putMany, refresh, setPushHook, setProductsHook, currentSession } from './store.js';
 import { fromLegacy } from './model.js';
 import { nowIso } from './util.js';
 import { applyInbox } from './inbox.js';
@@ -58,16 +58,34 @@ export function signOut() {
   setStatus('login');
 }
 
+// The server's own "no" to a renewal, as opposed to no answer at all.
+const refused = (e) => e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429;
+
+let renewing = null;
 async function token() {
-  const s = state.cfg.session;
+  const s = currentSession();
   if (!s) return CLOUD_KEY;
   if (s.expires_at * 1000 - 60000 > Date.now()) return s.access_token;
+  // One renewal at a time: the sync and the client file ask for it together.
+  if (!renewing) renewing = renew(s).finally(() => (renewing = null));
+  return renewing;
+}
+
+async function renew(s) {
   try {
     keepSession(await authCall('token?grant_type=refresh_token', { refresh_token: s.refresh_token }));
     return state.cfg.session.access_token;
-  } catch {
-    setCfg({ session: null });
-    return CLOUD_KEY;
+  } catch (e) {
+    // Another tab may have renewed it a moment ago.
+    const now = currentSession();
+    if (now && now.refresh_token !== s.refresh_token && now.expires_at * 1000 > Date.now()) return now.access_token;
+    // Only a clear "no" from the server ends the sign-in. A dropped connection, a page closed half
+    // way or a busy server keep it, and the next sync simply tries again.
+    if (refused(e)) {
+      setCfg({ session: null });
+      return CLOUD_KEY;
+    }
+    throw new Error(e.status ? e.message : 'אין חיבור לאינטרנט כרגע. הסנכרון ינסה שוב לבד');
   }
 }
 
@@ -127,7 +145,7 @@ export const onPulled = (fn) => (pulledHook = fn);
 export async function pull() {
   if (!configured() || state.cfg.demo || pulling) return false;
   // Every table answers only his login, so without it nothing is asked and nothing is sent.
-  if (!state.cfg.session) {
+  if (!currentSession()) {
     setStatus('login');
     return false;
   }

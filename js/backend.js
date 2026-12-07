@@ -12,7 +12,8 @@ export async function authCall(path, body, { method = 'POST', bearer } = {}) {
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(authWords(data.error_description || data.msg || data.message || '', res.status));
+  if (!res.ok)
+    throw Object.assign(new Error(authWords(data.error_description || data.msg || data.message || '', res.status)), { status: res.status });
   return data;
 }
 

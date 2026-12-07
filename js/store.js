@@ -80,8 +80,30 @@ function migrateLegacyLocal() {
 export const saveCases = () => {
   if (!state.cfg.demo) localStorage.setItem(CASES_KEY, JSON.stringify(state.cases));
 };
-export const saveCfg = () => {
-  if (!state.cfg.demo) localStorage.setItem(CFG_KEY, JSON.stringify(state.cfg));
+// Another open tab of the app may renew the sign-in at any moment, and each renewal works only
+// once: renewing with an older one makes the database end the sign-in everywhere on this device.
+// So the sign-in kept on the device is the one that counts. This tab takes it when it is newer (or
+// when this tab has none), and only a real change of the sign-in (signing in, a renewal, signing
+// out, a refusal) writes it. Any other save keeps the sign-in exactly as it is kept.
+const newerSession = (a, b) =>
+  !!a && !!b && (a.user_id || a.email) === (b.user_id || b.email) &&
+  a.refresh_token !== b.refresh_token && +a.expires_at > +b.expires_at;
+export function currentSession() {
+  if (!state.cfg.demo) {
+    const kept = (read(CFG_KEY) || {}).session;
+    if (kept && (!state.cfg.session || newerSession(kept, state.cfg.session))) state.cfg.session = kept;
+  }
+  return state.cfg.session;
+}
+export const saveCfg = (withSession = false) => {
+  if (state.cfg.demo) return;
+  const kept = read(CFG_KEY);
+  const out = { ...state.cfg };
+  if (kept && !withSession) {
+    currentSession();
+    out.session = kept.session || null;
+  }
+  localStorage.setItem(CFG_KEY, JSON.stringify(out));
 };
 
 export const visible = () => state.cases.filter((c) => !c.deleted);
@@ -127,7 +149,7 @@ export const refresh = emit;
 
 export function setCfg(patch) {
   Object.assign(state.cfg, patch);
-  saveCfg();
+  saveCfg('session' in patch);
 }
 
 // Every change to the products list goes through here: stamp it, save it, send it to the cloud.

@@ -29,18 +29,31 @@ const session = {
 };
 const needLogin = () => Object.assign(new Error('צריך להיכנס'), { login: true });
 
+// The sign-in is renewed once at a time, and ends only when the server clearly refuses it
+// (not on a dropped connection), so a weak signal on the phone never signs her out.
+let renewing = null;
 async function token() {
   const s = session.get();
   if (!s) throw needLogin();
   if (s.expires_at * 1000 - 60000 > Date.now()) return s.access_token;
+  if (!renewing) renewing = renew(s).finally(() => (renewing = null));
+  return renewing;
+}
+async function renew(s) {
   try {
     const d = await authCall('token?grant_type=refresh_token', { refresh_token: s.refresh_token });
     const fresh = { ...sessionFrom(d, s.email), user_id: d.user?.id || s.user_id };
     session.set(fresh);
     return fresh.access_token;
-  } catch {
-    session.set(null);
-    throw needLogin();
+  } catch (e) {
+    // Another tab may have renewed it a moment ago.
+    const now = session.get();
+    if (now && now.refresh_token !== s.refresh_token && now.expires_at * 1000 > Date.now()) return now.access_token;
+    if (e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
+      session.set(null);
+      throw Object.assign(needLogin(), { expired: true });
+    }
+    throw new Error(e.status ? e.message : 'אין חיבור לאינטרנט כרגע. כדאי לנסות שוב בעוד רגע');
   }
 }
 async function headers(extra = {}) {
@@ -74,10 +87,10 @@ async function loadAll() {
     data.error = '';
   } catch (e) {
     if (e.login) {
-      // Signed in, but this login is not allowed to see the list.
+      // The sign-in ended, or this login is not allowed to see the list.
       session.set(null);
       ui.screen = 'signin';
-      ui.msg = 'לחשבון הזה אין הרשאה למסך הזה.';
+      ui.msg = e.expired ? 'הכניסה פגה. צריך להיכנס שוב.' : 'לחשבון הזה אין הרשאה למסך הזה.';
     } else data.error = e.message;
   }
   render();
