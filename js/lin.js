@@ -105,6 +105,8 @@ const fileOf = (id) => data.files.get(id) || {};
 const statusOf = (id) => fileOf(id).status || '';
 const docsOf = (id) => data.docs.get(id) || [];
 const byId = (id) => data.cases.find((c) => c.id === id);
+// The case number the server gives (lin_cases().no); empty until the server has given one.
+const caseNo = (c) => (c && +c.no > 0 ? +c.no : null);
 
 function invoiceCheck(inv) {
   const cases = data.cases.filter((c) => fileOf(c.id).invoice_no === inv.number);
@@ -142,7 +144,7 @@ function caseRow(c) {
   const f = fileOf(c.id);
   const st = statusOf(c.id);
   const docs = docsOf(c.id);
-  const parts = [f.platform || c.problem, f.invoice_no ? 'חשבונית ' + f.invoice_no : '', docs.length ? plural(docs.length, 'מסמך אחד', 'מסמכים') : ''].filter(Boolean);
+  const parts = [caseNo(c) ? 'מס׳ ' + caseNo(c) : '', f.platform || c.problem, f.invoice_no ? 'חשבונית ' + f.invoice_no : '', docs.length ? plural(docs.length, 'מסמך אחד', 'מסמכים') : ''].filter(Boolean);
   return `<div class="row" role="button" tabindex="0" data-act="open" data-id="${esc(c.id)}">
     <span class="av">${initials(c)}</span>
     <div class="main"><div class="t">${who(c)}</div><div class="m">${esc(parts.join('  ·  '))}</div></div>
@@ -156,7 +158,8 @@ function matches(c, q) {
   const digits = s.replace(/\D/g, '');
   return (
     [c.name, c.email, f.acct_email, f.acct_link, f.invoice_no, f.platform].filter(Boolean).join(' ').toLowerCase().includes(s) ||
-    (digits.length >= 3 && (c.phone || '').replace(/\D/g, '').includes(digits))
+    (digits.length >= 3 && (c.phone || '').replace(/\D/g, '').includes(digits)) ||
+    (!!digits && String(caseNo(c) || '') === digits)
   );
 }
 
@@ -172,7 +175,7 @@ function casesView() {
   return (
     header('התיקים', data.loaded ? plural(data.cases.length, 'תיק אחד', 'תיקים') + ', ' + plural(counts.closed, 'אחד ממתין לתשלום', 'ממתינים לתשלום') : '') +
     `<div class="tally">${FILTERS.map(([k, l]) => `<button class="${ui.filter === k && !ui.q ? 'on' : ''}" data-act="filter" data-v="${k}" aria-pressed="${ui.filter === k}"><span class="v">${counts[k]}</span><span class="k">${l}</span></button>`).join('')}</div>` +
-    `<div class="searchbox">${icon('search', 'sm')}<input class="search" type="search" placeholder="חיפוש: שם, טלפון, מייל או מספר חשבונית" value="${esc(ui.q)}" data-input="q" aria-label="חיפוש"></div>` +
+    `<div class="searchbox">${icon('search', 'sm')}<input class="search" type="search" placeholder="חיפוש: שם, טלפון, מייל, מספר תיק או חשבונית" value="${esc(ui.q)}" data-input="q" aria-label="חיפוש"></div>` +
     body
   );
 }
@@ -241,7 +244,7 @@ function caseSheet(c) {
   const num = waNumber(c.phone);
   return `<div class="grab"></div>
     <div class="sheet-h"><span class="av">${initials(c)}</span><h3>${who(c)}</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
-    <div>${statusTag(st)}</div>
+    <div>${statusTag(st)}${caseNo(c) ? ` <span class="tag">תיק מס׳ ${caseNo(c)}</span>` : ''}</div>
     ${c.phone ? `<div class="actions">${num ? `<a class="btn wa" href="https://wa.me/${esc(num)}" target="_blank" rel="noopener noreferrer">${icon('wa', 'sm')}וואטסאפ</a>` : ''}<a class="btn" href="${esc(telHref(c.phone))}">${icon('phone', 'sm')}חיוג</a></div>` : ''}
     <div class="card"><h4>איפה התיק עומד</h4>
       <div class="stagebar" style="grid-template-columns:repeat(3,1fr);margin:0">${Object.entries(LIN_STATUS)

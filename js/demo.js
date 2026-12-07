@@ -97,4 +97,4 @@ export function demoFiles(cases) {
 export const linRows = (cases) =>
   cases
     .filter((c) => !c.deleted && c.stage === 'won')
-    .map((c) => ({ id: c.id, name: c.name || '', phone: c.phone || '', email: c.email || '', problem: c.problem || '', closed_at: c.closed_at, blocked_on: c.blocked_on, release: c.release, released_on: c.released_on, lin_cost: +c.lin_cost > 0 ? +c.lin_cost : null }));
+    .map((c) => ({ id: c.id, name: c.name || '', phone: c.phone || '', email: c.email || '', problem: c.problem || '', closed_at: c.closed_at, blocked_on: c.blocked_on, release: c.release, released_on: c.released_on, lin_cost: +c.lin_cost > 0 ? +c.lin_cost : null, no: +c.no > 0 ? +c.no : null }));
