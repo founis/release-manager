@@ -15,7 +15,7 @@ import { products, productOf, productOptions, amounts, firstPay } from './produc
 import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoiceCheck, searchWords, hasApi } from './casefile.js';
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 
-export const VERSION = '4.7.3';
+export const VERSION = '4.7.4';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -1398,6 +1398,10 @@ export function settingsSheet(d) {
         ? `${login}<div class="actions"><button class="btn" data-act="syncNow">לסנכרן עכשיו</button><button class="btn" data-act="copyConnect">כתובת האפליקציה למכשיר אחר</button></div>`
         : `<div class="field"><label for="s_code">קוד חיבור</label><input id="s_code" class="input" dir="ltr" data-draft="code" placeholder="הדבק כאן את קישור החיבור"></div><div class="actions"><button class="btn primary" data-act="connect">חיבור</button></div>`}
     </div>
+    ${configured() && s
+      ? `<div class="card"><h4>המסך של לין</h4><p class="hint" style="margin-top:0">רואים את התיקים בדיוק כמו שלין רואה אותם. בפעם הראשונה בכל מכשיר נכנסים שם עם האימייל והסיסמה שלך.</p>
+      <div class="actions"><button class="btn" data-act="linScreen">פתיחת המסך של לין</button></div></div>`
+      : ''}
     <div class="card"><h4>זמנים</h4>
       <div class="field" style="margin-top:0"><label for="s_alert">אחרי כמה דקות בלי מענה פנייה נצבעת באדום</label><input id="s_alert" class="input" type="number" inputmode="numeric" data-cfg="alertMin" value="${state.cfg.alertMin}"></div>
       <div class="field"><label for="s_days">כמה ימים בדרך כלל מהחסימה עד השחרור</label><input id="s_days" class="input" type="number" inputmode="numeric" data-cfg="blockDays" value="${state.cfg.blockDays}"></div>

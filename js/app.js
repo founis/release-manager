@@ -879,6 +879,9 @@ const actions = {
     toast((await pull()) ? 'מסונכרן' : 'הסנכרון נכשל: ' + (cloud.error || 'אין חיבור'));
     renderSheet();
   },
+  linScreen() {
+    location.href = 'lin.html';
+  },
   async copyConnect() {
     try {
       await navigator.clipboard.writeText(connectLink());

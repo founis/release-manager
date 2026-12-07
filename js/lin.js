@@ -11,7 +11,9 @@ import { demoCases, demoFiles, linRows } from './demo.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
 const data = { cases: [], files: new Map(), invoices: new Map(), docs: new Map(), loaded: false, error: '' };
-const ui = { tab: 'cases', filter: 'work', q: '', role: '', email: '', screen: 'loading', msg: '' };
+const ui = { tab: 'cases', filter: 'work', q: '', role: '', roleKnown: false, email: '', screen: 'loading', msg: '' };
+// Him, looking at her screen: only once the server said who this login is, so Lin never gets his menu.
+const isOwner = () => !demo && ui.roleKnown && ui.role !== 'lin';
 let sheet = null; // { kind, id, draft }
 let api = null;
 
@@ -62,7 +64,10 @@ async function headers(extra = {}) {
 
 function signOut() {
   const s = session.get();
-  if (s && s.access_token) authCall('logout', {}, { bearer: s.access_token }).catch(() => {});
+  // His exit from her screen ends only this sign-in, so his app stays signed in.
+  const scope = isOwner() ? '?scope=local' : '';
+  ui.roleKnown = false;
+  if (s && s.access_token) authCall('logout' + scope, {}, { bearer: s.access_token }).catch(() => {});
   session.set(null);
   Object.assign(data, { cases: [], files: new Map(), invoices: new Map(), docs: new Map(), loaded: false });
   ui.screen = 'signin';
@@ -122,7 +127,7 @@ const plural = (n, one, many) => (n === 1 ? one : n + ' ' + many);
 function header(title, sub) {
   return `<header class="top"><div class="grow"><h1>${title}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>
     <button class="iconbtn" data-act="menu" aria-label="יציאה ופרטים">${icon('gear')}</button></header>${
-    ui.role !== 'lin' && !demo ? '<div class="lin-banner">אתה רואה את המסך כמו שלין רואה אותו. השינויים כאן נשמרים באמת.</div>' : ''
+    isOwner() ? '<div class="lin-banner">אתה רואה את המסך כמו שלין רואה אותו. השינויים כאן נשמרים באמת.</div>' : ''
   }${demo ? '<div class="lin-banner">הדגמה: שמות ומספרים מומצאים, ושום דבר לא נשמר.</div>' : ''}`;
 }
 
@@ -345,6 +350,11 @@ function invoiceSheet(number) {
 
 function menuSheet() {
   const s = session.get();
+  if (isOwner())
+    return `<div class="grab"></div>
+    <div class="sheet-h"><h3>המסך של לין</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
+    <p class="hint">מחובר כ־${esc(s?.email || '')}. זה המסך של לין, כמו שהיא רואה אותו.</p>
+    <div class="actions"><button class="btn primary" data-act="myApp">חזרה לאפליקציה שלי</button><button class="btn" data-act="reload">רענון</button><button class="btn" data-act="pwEdit">החלפת סיסמה</button><button class="btn danger ghost" data-act="signOut">יציאה מהמסך הזה</button></div>`;
   return `<div class="grab"></div>
     <div class="sheet-h"><h3>החשבון שלך</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
     <p class="hint">${demo ? 'מצב הדגמה.' : 'מחוברת בתור ' + esc(s?.email || '')}</p>
@@ -356,7 +366,7 @@ function menuSheet() {
 function passwordSheet(d) {
   return `<div class="grab"></div>
     <div class="sheet-h"><h3>החלפת סיסמה</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
-    <p class="hint">סיסמה שרק את יודעת, לפחות 8 תווים. אחרי השמירה הסיסמה הקודמת כבר לא עובדת.</p>
+    <p class="hint">${isOwner() ? 'סיסמה שרק אתה יודע' : 'סיסמה שרק את יודעת'}, לפחות 8 תווים. אחרי השמירה הסיסמה הקודמת כבר לא עובדת.</p>
     <div class="field"><label for="np1">סיסמה חדשה</label><input id="np1" class="input" type="password" autocomplete="new-password" data-draft="pw1" value="${esc(d.pw1 || '')}"></div>
     <div class="field"><label for="np2">שוב, לאישור</label><input id="np2" class="input" type="password" autocomplete="new-password" data-draft="pw2" value="${esc(d.pw2 || '')}"></div>
     <div class="sticky-save"><button class="btn primary" data-act="changePassword">שמירת הסיסמה</button></div>`;
@@ -508,6 +518,7 @@ const actions = {
   open: (el) => openSheet('case', el.dataset.id),
   close: () => closeSheet(),
   menu: () => openSheet('menu'),
+  myApp: () => (location.href = './'),
   pwEdit: () => openSheet('password', null, { pw1: '', pw2: '' }),
   async changePassword() {
     const { pw1 = '', pw2 = '' } = sheet.draft;
@@ -661,6 +672,7 @@ async function enter(s) {
   const role = await roleOf(s);
   session.set(s);
   ui.role = role;
+  ui.roleKnown = true;
   ui.msg = '';
   ui.screen = 'main';
   render();
