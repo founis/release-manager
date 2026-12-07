@@ -10,13 +10,13 @@ import {
 import {
   STAGES, SOURCES, CHANNELS, PROBLEMS, LOST_REASONS, DROP_REASONS, paid, owed, isOpen, isWon, inProcess, isDone,
   owedDays, owedDueDay, isDue, track, leadHeat, followupDue, needsNext, releaseFrom, paidEdit, inForms, FORM_LABEL,
-  caseNo, personOf, caseState, personSizes,
+  caseNo, personOf, caseState, personSizes, peopleOf, isRunning,
 } from './model.js';
 import { products, productOf, productOptions, amounts, firstPay } from './products.js';
 import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoiceCheck, searchWords, hasApi } from './casefile.js';
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 
-export const VERSION = '4.8.2';
+export const VERSION = '4.8.3';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -162,11 +162,26 @@ function searchHits(q) {
 }
 const searchBox = (q) =>
   `<div class="searchbox">${icon('search', 'sm')}<input class="search" type="search" placeholder="חיפוש: שם, טלפון, מייל, מספר פנייה או חשבונית" value="${esc(q || '')}" data-input="q" aria-label="חיפוש"></div>`;
+// One row per person: someone who came more than once is one client-file row, not a row per
+// inquiry. An exact inquiry number still shows that inquiry itself, first.
 const searchResults = (q) => {
   const hits = searchHits(q);
-  return hits.length
-    ? `<div class="sec list">${hits.map((c) => (isWon(c) ? clientRow(c, false, true) : leadRow(c, true))).join('')}</div>`
-    : '<div class="sec list empty">לא נמצא אף אחד לפי מה שהוקלד.</div>';
+  if (!hits.length) return '<div class="sec list empty">לא נמצא אף אחד לפי מה שהוקלד.</div>';
+  const digits = q.replace(/\D/g, '');
+  const groupOf = new Map();
+  for (const g of peopleOf(visible())) for (const c of g) groupOf.set(c.id, g);
+  const seen = new Set();
+  const rows = [];
+  for (const c of hits) {
+    const g = groupOf.get(c.id) || [c];
+    const exact = !!digits && String(caseNo(c) || '') === digits;
+    if (!exact && g.length > 1) {
+      if (seen.has(g[0].id)) continue;
+      seen.add(g[0].id);
+      rows.push(folderRow(g));
+    } else rows.push(isWon(c) ? clientRow(c, false, true) : leadRow(c, true));
+  }
+  return `<div class="sec list">${rows.join('')}</div>`;
 };
 
 // ic = [icon name, colour] marks what kind of list it is.
@@ -456,17 +471,23 @@ export function clientsView(filter, q) {
   const won = visible().filter(isWon);
   const all = won.filter((c) => !isDone(c));
   const noPrice = (c) => !(+c.amount > 0);
+  // Every client once: one folder per person who paid at least once, latest activity first.
+  const lastAt = (g) => g.reduce((m, x) => ((x.closed_at || x.entered_at || '') > m ? x.closed_at || x.entered_at || '' : m), '');
+  const folders = peopleOf(visible())
+    .filter((g) => g.some(isWon))
+    .sort((a, b) => lastAt(b).localeCompare(lastAt(a)));
   const counts = {
     process: all.filter((c) => !c.released_on).length,
     owed: all.filter((c) => owed(c) > 0).length,
     all: all.length,
+    folders: folders.length,
     noprice: won.filter(noPrice).length,
   };
   const dueAny = all.some(isDue);
   const filters =
     tally(
       'clients',
-      [['process', 'ממתינים לשחרור', counts.process], ['owed', 'נשאר לגבות', counts.owed, dueAny], ['all', 'כולם', counts.all]],
+      [['process', 'ממתינים לשחרור', counts.process], ['owed', 'נשאר לגבות', counts.owed, dueAny], ['all', 'בטיפול עכשיו', counts.all], ['folders', 'תיקי לקוחות', counts.folders]],
       filter
     ) +
     (counts.noprice || filter === 'noprice'
@@ -482,9 +503,11 @@ export function clientsView(filter, q) {
       ? owedDays(b) - owedDays(a) || owed(b) - owed(a)
       : (b.closed_at || '').localeCompare(a.closed_at || '')
   );
-  const rows = list.map((c) => clientRow(c));
+  const rows = filter === 'folders' ? folders.map(folderRow) : list.map((c) => clientRow(c));
   let body = `<div class="sec list">${rows.join('')}</div>`;
-  if (filter === 'noprice') {
+  if (filter === 'folders') {
+    body = `<p class="note">כל לקוח מופיע פעם אחת. בתיקייה שלו: כל הפניות, המסמכים, פרטי החשבון, התשלומים וההערות.</p>` + body;
+  } else if (filter === 'noprice') {
     body = `<p class="note">לקוחות שנרשמו בלי מחיר, ולכן לא רואים כמה הם חייבים. פתח כל אחד ולחץ "רישום מחיר ותשלום".</p>` + body;
   } else if (filter === 'process') {
     // Grouped by when the account should come back, so a late one cannot hide in the list.
@@ -945,20 +968,61 @@ function personCard(c) {
     <div class="actions"><button class="btn" data-act="person" data-id="${c.id}">לפתוח את תיק הלקוח</button></div></div>`;
 }
 
-// One inquiry in the client file: its number, when, what, where it stands, and its money.
-function personRow(c) {
-  let end = '';
-  if (isWon(c)) {
-    const o = owed(c);
-    end = `<div class="big">${money(+c.amount || 0)}</div><div class="small ${o > 0 && isDue(c) ? 'late-tx' : ''}">${o > 0 ? 'נשאר ' + money(o) : 'שולם'}</div>`;
-  } else if (c.stage === 'quoted' && +c.amount > 0) end = `<div class="small">הצעה ${money(c.amount)}</div>`;
-  const title = (caseNo(c) ? 'מס׳ ' + caseNo(c) + '  ·  ' : '') + (c.problem || 'בלי סוג בעיה');
-  return `<div class="row" role="button" tabindex="0" data-act="open" data-id="${c.id}">
-    ${avatar(c)}<div class="main"><div class="t">${esc(title)}</div><div class="m">${meta(fmtDay(dayOf(c.entered_at)), caseState(c))}</div></div>
-    <div class="end">${end}</div></div>`;
+// One client in a list: the client file as one row, whatever the number of inquiries.
+function folderRow(g) {
+  const newest = g[0];
+  const named = g.find((x) => x.name) || newest;
+  const lead = g.find(isRunning) || newest;
+  const owedAll = g.reduce((s, x) => s + owed(x), 0);
+  const paidAll = g.reduce((s, x) => s + paid(x), 0);
+  const due = g.some((x) => owed(x) > 0 && isDue(x));
+  const right =
+    owedAll > 0
+      ? `<div class="big ${due ? 'late-tx' : ''}">${money(owedAll)}</div><div class="small">נשאר לגבות</div>`
+      : paidAll > 0
+      ? `<div class="small">שילם ${money(paidAll)}</div>`
+      : '';
+  const name = who(named);
+  const many = g.length > 1 ? `<span class="tag">${g.length} פניות</span>` : '';
+  return `<div class="row ${due ? 'late' : ''}" role="button" tabindex="0" data-act="person" data-id="${newest.id}">
+    ${avatar(named)}<div class="main">${many ? `<div class="t many"><span class="nm">${name}</span>${many}</div>` : `<div class="t">${name}</div>`}<div class="m">${meta(lead.problem, caseState(lead))}</div></div>
+    <div class="end">${right}</div></div>`;
 }
 
-// The client file: the person, the totals, and every inquiry they ever made, newest first.
+// One inquiry inside the client file, with all its material: where it stands, its money, the
+// documents, the account details, the payments and the notes. Each stays under its own inquiry,
+// because every inquiry can be a different account. Adding and changing is done in the inquiry.
+function folderItem(c) {
+  const docs = docsOf(c);
+  const acct = acctKv(fileOf(c) || {});
+  let money1 = '';
+  if (isWon(c)) {
+    const price = +c.amount || 0;
+    const o = owed(c);
+    money1 = price > 0 ? `מחיר ${money(price)}, ${o > 0 ? `<span class="${isDue(c) ? 'late-tx' : ''}">נשאר ${money(o)}</span>` : 'שולם הכול'}` : '<span class="warm-tx">חסר מחיר</span>';
+  } else if (c.stage === 'quoted' && +c.amount > 0) money1 = 'הצעת מחיר ' + money(c.amount);
+  const docList = docs
+    .map(
+      (d) => `<li><span class="x"><b>${esc(DOC_KINDS[d.kind] || 'מסמך')}</b>${d.kind === 'private' ? ' <span class="faint">(לין לא רואה)</span>' : ''}${d.name ? ' · ' + esc(d.name) : ''}</span><span class="w">${esc(fmtMoment(d.created_at))}</span>
+        <button class="btn small-btn" data-act="openDoc" data-path="${esc(d.path)}">פתיחה</button></li>`
+    )
+    .join('');
+  const pays = (c.payments || []).map((x) => `<dt>${fmtDay(x.day)}</dt><dd>${money(x.amount)}${x.note ? ' · ' + esc(x.note) : ''}</dd>`).join('');
+  const part = (title, html) => (html ? `<div class="fsub">${title}</div>${html}` : '');
+  return `<div class="card folder-item">
+    <h4>${caseNo(c) ? 'פנייה מס׳ ' + caseNo(c) : 'פנייה'} <span class="faint">· ${esc(fmtDay(dayOf(c.entered_at)))}</span></h4>
+    <p class="hint" style="margin:0">${meta(c.problem || 'בלי סוג בעיה', caseState(c))}</p>
+    ${money1 ? `<p class="hint" style="margin:4px 0 0">${money1}</p>` : ''}
+    ${part('מסמכים', docList ? `<ul class="docs">${docList}</ul>` : '')}
+    ${part('פרטי החשבון', acct ? `<dl class="kv">${acct}</dl>` : '')}
+    ${part('תשלומים', pays ? `<dl class="kv">${pays}</dl>` : '')}
+    ${part('הערות', c.notes ? `<p class="note-text">${esc(c.notes)}</p>` : '')}
+    <div class="actions"><button class="btn ghost" data-act="open" data-id="${c.id}">לפתוח את הפנייה</button></div>
+  </div>`;
+}
+
+// The client file: the person, the totals, and every inquiry they ever made with all its
+// material, newest first.
 export function personSheet(c) {
   const group = personOf(c, visible());
   const named = group.find((x) => x.name) || c;
@@ -982,12 +1046,15 @@ export function personSheet(c) {
     .filter(([, v]) => v)
     .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`)
     .join('');
+  const wait = fileState();
   return `<div class="grab"></div>
     <div class="sheet-h">${avatar(named)}<h3>${who(named)}</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
     <div><span class="tag">תיק לקוח</span></div>
     ${contact}
     <div class="card"><h4>פרטים</h4><dl class="kv">${kv}</dl></div>
-    <section class="sec"><div class="sec-h"><h2>כל הפניות</h2><span class="n">${group.length}</span></div><div class="list">${group.map(personRow).join('')}</div></section>
+    <div class="sec-h" style="margin-top:16px"><h2>${group.length === 1 ? 'הפנייה והחומר שלה' : 'כל הפניות והחומר שלהן'}</h2><span class="n">${group.length}</span></div>
+    ${wait ? `<div class="card">${wait}</div>` : ''}
+    ${group.map(folderItem).join('')}
     <div class="actions"><button class="btn" data-act="newFor" data-id="${(withPhone || c).id}">${icon('plus', 'sm')}פנייה חדשה ללקוח הזה</button></div>`;
 }
 
@@ -1008,10 +1075,8 @@ const copyBtn = (v) => `<button class="link small" data-act="copy" data-v="${esc
 const isUrl = (v) => /^https?:\/\/\S+$/i.test(v || '');
 const byWhom = (f) => (f && f.updated_by && state.cfg.session?.user_id && f.updated_by !== state.cfg.session.user_id ? 'לין' : '');
 
-function acctCard(c) {
-  const wait = fileState();
-  const f = fileOf(c) || {};
-  const kv = [
+function acctKv(f) {
+  return [
     ['מייל מאובטח', f.acct_email ? `<span dir="ltr">${esc(f.acct_email)}</span> ${copyBtn(f.acct_email)}` : ''],
     ['קישור לחשבון', f.acct_link ? (isUrl(f.acct_link) ? `<a href="${esc(f.acct_link)}" target="_blank" rel="noopener noreferrer" dir="ltr">פתיחה</a> ${copyBtn(f.acct_link)}` : `<span dir="ltr">${esc(f.acct_link)}</span>`) : ''],
     ['פלטפורמה', esc(f.platform)],
@@ -1022,6 +1087,11 @@ function acctCard(c) {
     .filter(([, v]) => v)
     .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`)
     .join('');
+}
+
+function acctCard(c) {
+  const wait = fileState();
+  const kv = acctKv(fileOf(c) || {});
   const btn = `<button class="btn ghost" style="margin-top:10px;width:100%" data-act="acct" data-id="${c.id}">${kv ? 'עריכת פרטי החשבון' : 'להוסיף פרטי חשבון'}</button>`;
   return `<div class="card"><h4>פרטי החשבון</h4>${wait || (kv ? `<dl class="kv">${kv}</dl>` : '<p class="hint" style="margin:0">עוד לא נרשמו המייל המאובטח, הקישור והמפתחות.</p>') + btn}</div>`;
 }

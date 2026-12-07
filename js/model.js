@@ -309,9 +309,10 @@ export function personOf(c, all) {
   return [...group].sort((a, b) => (b.entered_at || '').localeCompare(a.entered_at || ''));
 }
 
-// How many inquiries each person has, for all of them at once (the same grouping as personOf):
-// a map from case id to the size of its person's group. A case with no phone and no email is not in it.
-export function personSizes(all) {
+// Everyone, one group per person (the same grouping as personOf): the same phone or the same
+// email, also through another inquiry. Each group is newest first. A case with no phone and no
+// email is a group of its own.
+export function peopleOf(all) {
   const parent = new Map();
   const find = (k) => {
     let r = k;
@@ -328,17 +329,20 @@ export function personSizes(all) {
     ks.forEach((k) => parent.has(k) || parent.set(k, k));
     if (ks.length === 2 && find(ks[0]) !== find(ks[1])) parent.set(find(ks[0]), find(ks[1]));
   }
-  const size = new Map();
-  const rootOf = new Map();
+  const groups = new Map();
   for (const c of all) {
     const k = phoneKey(c) || mailKey(c);
-    if (!k) continue;
-    const r = find(k);
-    rootOf.set(c.id, r);
-    size.set(r, (size.get(r) || 0) + 1);
+    const r = k ? find(k) : 'id:' + c.id;
+    if (!groups.has(r)) groups.set(r, []);
+    groups.get(r).push(c);
   }
+  return [...groups.values()].map((g) => g.sort((a, b) => (b.entered_at || '').localeCompare(a.entered_at || '')));
+}
+
+// How many inquiries each person has: a map from case id to the size of its person's group.
+export function personSizes(all) {
   const out = new Map();
-  for (const [id, r] of rootOf) out.set(id, size.get(r));
+  for (const g of peopleOf(all)) for (const c of g) out.set(c.id, g.length);
   return out;
 }
 

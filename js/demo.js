@@ -89,7 +89,17 @@ export function demoFiles(cases) {
       { number: '2041', total: 600, issued_on: days(-3), paid_on: days(-1), note: '', file_path: '', created_at: new Date().toISOString() },
       { number: '2057', total: 1200, issued_on: days(-1), paid_on: null, note: '', file_path: '', created_at: new Date().toISOString() },
     ],
-    docs: [],
+    // Invented documents for the client with two inquiries, so the client file shows its material.
+    docs: (() => {
+      const tamar = cases.filter((c) => c.name === 'תמר אוחיון').sort((a, b) => a.entered_at.localeCompare(b.entered_at));
+      if (tamar.length < 2) return [];
+      const doc = (c, kind, name, d) => ({ id: 'demo-doc-' + kind + '-' + c.id, case_id: c.id, kind, name, path: (kind === 'private' ? 'owner/' : 'case/') + c.id + '/' + name, created_at: new Date(Date.now() + d * 86400000).toISOString() });
+      return [
+        doc(tamar[0], 'letter', 'מכתב-לין.pdf', -124),
+        doc(tamar[0], 'poa', 'ייפוי-כוח.pdf', -124),
+        doc(tamar[1], 'private', 'צילום-מסך.png', 0),
+      ];
+    })(),
   };
 }
 

@@ -532,6 +532,11 @@ body.gated .fab, body.gated .nav { display: none; }
 .docs .x { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .docs .w { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 .btn.small-btn { min-height: 34px; padding: 4px 12px; font-size: 13.5px; flex: none; }
+/* Client file: one card per inquiry, with all its material under small subheadings. */
+.folder-item h4 { color: var(--ink); font-size: 15px; }
+.folder-item .fsub { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.folder-item .note-text { margin: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.folder-item .actions { margin-top: 12px; }
 .picklist { display: grid; gap: 6px; margin-top: 8px; }
 .picklist label { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
 .picklist label:has(input:checked) { border-color: var(--signal); background: var(--signal-bg); }
