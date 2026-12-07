@@ -1,6 +1,6 @@
 // The controller: which screen is shown, what each tap does, timers and sync.
 import { $, $$, esc, today, nowIso, normPhone, waNumber, telHref, money, fmtMoment, fmtDay, dayOf, addDays } from './util.js';
-import { state, load, loadDemo, onChange, commit, remove, byId, visible, setCfg, setProducts, backupJson, importJson, refresh } from './store.js';
+import { state, load, loadDemo, onChange, commit, remove, byId, visible, setCfg, setProducts, backupJson, importJson, refresh, currentSession } from './store.js';
 import { cloud, configured, pull, connect, connectLink, readConnectCode, signIn, signOut, headers, onPulled } from './cloud.js';
 import * as F from './casefile.js';
 import { realApi, demoApi, checkFile } from './shared.js';
@@ -43,7 +43,49 @@ function viewHtml() {
   }
 }
 
+// Without a sign-in on this device the app shows only the sign-in screen: no clients, no money.
+const gated = () => configured() && !currentSession();
+
+function renderGate() {
+  document.body.classList.add('gated');
+  // Redraws (timers, sync) never wipe what he is typing.
+  if ($('#app').dataset.view === 'gate') return;
+  if (sheet) closeSheet();
+  $('#app').dataset.view = 'gate';
+  $('#app').innerHTML = V.gateView(state.cfg.signinEmail);
+  $('#nav').innerHTML = '';
+  const first = state.cfg.signinEmail ? '#g_pw' : '#g_email';
+  setTimeout(() => $(first)?.focus(), 50);
+}
+
+document.addEventListener('submit', async (e) => {
+  if (e.target.id !== 'gate') return;
+  e.preventDefault();
+  const email = $('#g_email').value.trim();
+  const pw = $('#g_pw').value;
+  const msg = $('#gateMsg');
+  const go = $('#gateGo');
+  if (!email || !pw) return (msg.textContent = 'צריך אימייל וסיסמה');
+  msg.textContent = '';
+  go.disabled = true;
+  go.textContent = 'נכנס…';
+  try {
+    await signIn(email, pw);
+    // Lin's login is sent to her own screen and is never kept here, her email included.
+    if (!currentSession()) return;
+    setCfg({ signinEmail: email });
+    renderView();
+  } catch (err) {
+    msg.textContent = err.message || 'הכניסה נכשלה';
+    go.disabled = false;
+    go.textContent = 'כניסה';
+    $('#g_pw').select();
+  }
+});
+
 function renderView() {
+  if (gated()) return renderGate();
+  document.body.classList.remove('gated');
   const active = document.activeElement;
   const searching = active && active.dataset && active.dataset.input === 'q';
   const pos = searching ? active.selectionStart : null;
@@ -869,7 +911,8 @@ const actions = {
   },
   signOut() {
     signOut();
-    renderSheet();
+    closeSheet();
+    renderView();
   },
   setPin() {
     const p = prompt('קוד חדש של 4 ספרות:');
@@ -1092,7 +1135,7 @@ $('#sheetBack').addEventListener('click', closeSheet);
 // ---------- PIN lock ----------
 
 function lockScreen() {
-  if (!state.cfg.pin || state.cfg.demo) return;
+  if (!state.cfg.pin || state.cfg.demo || gated()) return;
   let typed = '';
   const el = document.createElement('div');
   el.className = 'lock';

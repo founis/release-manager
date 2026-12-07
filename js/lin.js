@@ -6,7 +6,7 @@
 import { $, $$, esc, money, fmtDay, fmtMoment, today, fmtPhone, waNumber, telHref } from './util.js';
 import { icon } from './icons.js';
 import { CLOUD_KEY, authCall, sessionFrom, roleOf, LIN_SESSION_KEY } from './backend.js';
-import { realApi, demoApi, checkFile, normInvoice, LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT } from './shared.js';
+import { realApi, demoApi, checkFile, normInvoice, LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 import { demoCases, demoFiles, linRows } from './demo.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -364,16 +364,16 @@ function passwordSheet(d) {
 
 function signinView() {
   if (ui.screen === 'setpw')
-    return `<div class="signin"><h1>בחירת סיסמה</h1><p class="hint">${ui.msg || 'בוחרים סיסמה לכניסה למסך התיקים. לפחות 8 תווים.'}</p>
+    return `<div class="signin">${brandBlock()}<h1>בחירת סיסמה</h1><p class="hint">${ui.msg || 'בוחרים סיסמה לכניסה למסך התיקים. לפחות 8 תווים.'}</p>
       <div class="field"><label for="pw1">סיסמה חדשה</label><input id="pw1" class="input" type="password" autocomplete="new-password" data-in="pw1"></div>
       <div class="field"><label for="pw2">שוב, לאישור</label><input id="pw2" class="input" type="password" autocomplete="new-password" data-in="pw2"></div>
       <button class="btn primary" data-act="setPassword">שמירת הסיסמה וכניסה</button></div>`;
   if (ui.screen === 'forgot')
-    return `<div class="signin"><h1>שכחתי סיסמה</h1><p class="hint">${ui.msg || 'נשלח למייל שלך קישור לבחירת סיסמה חדשה.'}</p>
+    return `<div class="signin">${brandBlock()}<h1>שכחתי סיסמה</h1><p class="hint">${ui.msg || 'נשלח למייל שלך קישור לבחירת סיסמה חדשה.'}</p>
       <div class="field"><label for="em">אימייל</label><input id="em" class="input" type="email" dir="ltr" autocomplete="username" data-in="email" value="${esc(ui.email)}"></div>
       <button class="btn primary" data-act="sendReset">שליחת קישור</button>
       <p class="hint" style="text-align:center"><button class="link" data-act="toSignin">חזרה לכניסה</button></p></div>`;
-  return `<div class="signin"><h1>מסך התיקים</h1><p class="hint">${ui.msg || 'כניסה עם האימייל והסיסמה שלך.'}</p>
+  return `<div class="signin">${brandBlock()}<h1>מסך התיקים</h1><p class="hint">${ui.msg || 'כניסה עם האימייל והסיסמה שלך.'}</p>
     <div class="field"><label for="em">אימייל</label><input id="em" class="input" type="email" dir="ltr" autocomplete="username" data-in="email" value="${esc(ui.email)}"></div>
     <div class="field"><label for="pw">סיסמה</label><input id="pw" class="input" type="password" autocomplete="current-password" data-in="pw"></div>
     <button class="btn primary" data-act="signIn">כניסה</button>

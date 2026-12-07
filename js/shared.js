@@ -14,6 +14,10 @@ const docFolder = (kind) => (kind === 'private' ? 'owner/' : 'case/');
 export const MAX_FILE = 10 * 1024 * 1024;
 export const FILE_ACCEPT = 'application/pdf,image/*,.doc,.docx';
 
+// The CyberGuard mark above the sign-in screens (his and Lin's).
+export const brandBlock = () =>
+  '<div class="gate-brand"><img src="logo.png" alt="" width="88" height="88"><b class="gate-word" dir="ltr">Cyber<span>Guard</span></b></div>';
+
 // Invoice numbers are compared without spaces, so "1001 " and "1001" are one invoice.
 export const normInvoice = (v) => String(v ?? '').replace(/\s+/g, '').slice(0, 40);
 

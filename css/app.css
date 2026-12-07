@@ -396,6 +396,22 @@ textarea.input { min-height: 84px; resize: vertical; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 .toast button { color: #9fc0ff; font-weight: 600; }
 
+/* Sign-in screen with the CyberGuard mark: his app and Lin's screen. */
+body.gated .fab, body.gated .nav { display: none; }
+.gate { max-width: 380px; margin: 9vh auto 0; padding: 0 20px 48px; }
+.gate h1 { font-size: 22px; margin: 0; text-align: center; }
+.gate > .hint { text-align: center; margin: 2px 0 6px; }
+.gate .btn { width: 100%; margin-top: 18px; }
+.gate-msg { margin: 12px 2px 0; font-size: 14px; }
+.gate-msg:empty { display: none; }
+.gate-brand { display: flex; flex-direction: column; align-items: center; gap: 4px; margin-bottom: 18px; }
+.gate-brand img { width: 88px; height: 88px; }
+.gate-word { font-size: 22px; font-weight: 700; letter-spacing: -.01em; line-height: 1.1; }
+.gate-word span { color: #5b35d5; }
+.signin .gate-brand { margin-bottom: 14px; }
+.signin h1 { text-align: center; }
+.signin > .hint:first-of-type { text-align: center; }
+
 /* PIN lock */
 .lock { position: fixed; inset: 0; z-index: 50; background: var(--paper); display: grid; place-items: center; }
 .lock-in { text-align: center; width: 260px; }

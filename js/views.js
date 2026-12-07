@@ -13,9 +13,9 @@ import {
 } from './model.js';
 import { products, productOf, productOptions, amounts, firstPay } from './products.js';
 import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoiceCheck, searchWords, hasApi } from './casefile.js';
-import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT } from './shared.js';
+import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 
-export const VERSION = '4.7.2';
+export const VERSION = '4.7.3';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -1361,6 +1361,18 @@ export function waSheet(c, templates) {
     <div class="list sec" style="margin-top:8px">${templates
       .map((t, i) => `<button class="row" data-act="sendWa" data-id="${c.id}" data-i="${i}"><div class="main"><div class="t">${esc(t.label)}</div><div class="m" style="white-space:pre-line">${esc(t.text)}</div></div></button>`)
       .join('')}</div>`;
+}
+
+// The first screen when this device is not signed in: nothing of the business shows before it.
+export function gateView(email) {
+  return `<form class="gate" id="gate" novalidate>${brandBlock()}
+    <h1>מנהל השחרורים</h1>
+    <p class="hint">כניסה עם האימייל והסיסמה שלך.</p>
+    <div class="field"><label for="g_email">אימייל</label><input id="g_email" class="input" type="email" dir="ltr" autocomplete="username" inputmode="email" value="${esc(email || '')}"></div>
+    <div class="field"><label for="g_pw">סיסמה</label><input id="g_pw" class="input" type="password" dir="ltr" autocomplete="current-password"></div>
+    <p class="gate-msg late-tx" id="gateMsg" role="alert"></p>
+    <button class="btn primary" type="submit" id="gateGo">כניסה</button>
+  </form>`;
 }
 
 export function settingsSheet(d) {
