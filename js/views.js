@@ -12,8 +12,10 @@ import {
   owedDays, owedDueDay, isDue, track, leadHeat, followupDue, needsNext, releaseFrom, paidEdit, inForms, FORM_LABEL,
 } from './model.js';
 import { products, productOf, productOptions, amounts, firstPay } from './products.js';
+import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoiceCheck, searchWords, hasApi } from './casefile.js';
+import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT } from './shared.js';
 
-export const VERSION = '4.6.0';
+export const VERSION = '4.7.0';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -112,7 +114,7 @@ function clientRow(c, handled) {
     right = `<div class="big ${due ? 'late-tx' : ''}">${money(o)}</div><div class="small">${p > 0 ? 'שולם ' + money(p) + ' מ־' + money(price) : 'עוד לא שילם'}</div>`;
   else right = isDone(c) ? '<span class="tag green">טופל</span>' : `<span class="tag green">שולם ${money(price)}</span>`;
   if (handled && +c.lin_cost > 0)
-    right += `<div class="small ${c.lin_paid === true ? '' : 'late-tx'}">${c.lin_paid === true ? 'לין: שולם' : 'לשלם ללין ' + money(c.lin_cost)}</div>`;
+    right += `<div class="small ${linPaid(c) ? '' : 'late-tx'}">${linPaid(c) ? 'לין: שולם' : 'לשלם ללין ' + money(c.lin_cost)}</div>`;
   return `<div class="row ${due ? 'late' : ''}" role="button" tabindex="0" data-act="open" data-id="${c.id}">
     ${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="m">${meta(c.problem, collectWhen(c))}</div></div>
     <div class="end">${right}</div>
@@ -120,21 +122,27 @@ function clientRow(c, handled) {
   </div>`;
 }
 
-// Search by name or phone, over inquiries and clients together.
+// Search over inquiries and clients together: name, phone, email, the account email we opened,
+// the account link and Lin's invoice number.
 function searchHits(q) {
   const s = q.trim().toLowerCase();
   const digits = s.replace(/\D/g, '');
   return visible()
-    .filter((c) => (c.name || '').toLowerCase().includes(s) || (digits.length >= 3 && (c.phone || '').replace(/\D/g, '').includes(digits)))
+    .filter(
+      (c) =>
+        (c.name || '').toLowerCase().includes(s) ||
+        (digits.length >= 3 && (c.phone || '').replace(/\D/g, '').includes(digits)) ||
+        (s.length >= 3 && searchWords(c).includes(s))
+    )
     .sort((a, b) => (b.entered_at || '').localeCompare(a.entered_at || ''));
 }
 const searchBox = (q) =>
-  `<div class="searchbox">${icon('search', 'sm')}<input class="search" type="search" placeholder="חיפוש לפי שם או טלפון" value="${esc(q || '')}" data-input="q" aria-label="חיפוש"></div>`;
+  `<div class="searchbox">${icon('search', 'sm')}<input class="search" type="search" placeholder="חיפוש: שם, טלפון, מייל או מספר חשבונית" value="${esc(q || '')}" data-input="q" aria-label="חיפוש"></div>`;
 const searchResults = (q) => {
   const hits = searchHits(q);
   return hits.length
     ? `<div class="sec list">${hits.map((c) => (isWon(c) ? clientRow(c) : leadRow(c))).join('')}</div>`
-    : '<div class="sec list empty">לא נמצא אף אחד בשם או בטלפון הזה.</div>';
+    : '<div class="sec list empty">לא נמצא אף אחד לפי מה שהוקלד.</div>';
 };
 
 // ic = [icon name, colour] marks what kind of list it is.
@@ -292,7 +300,7 @@ export function todayView() {
     ${h.go || h.goAttrs ? `<button class="go" ${h.goAttrs || `data-act="open" data-id="${h.go.id}"`}>${h.goLabel}${icon('arrow', 'xs')}</button>` : ''}
     <div class="kpis">
       <button data-act="tab" data-tab="money" class="${collectSum ? 'hot' : ''}"><span class="v">${money(d.owedAll)}</span><span class="k">${collectSum ? 'כסף בחוץ, ' + money(collectSum) + ' לגבות עכשיו' : 'כסף בחוץ'}</span></button>
-      <button data-act="tab" data-tab="money"><span class="v">${money(d.inMonth)}</span><span class="k">נכנס החודש</span></button>
+      <button data-act="goto" data-tab="money" data-k="month" data-v="${monthKey(today())}"><span class="v">${money(d.inMonth)}</span><span class="k">נכנס החודש</span></button>
       <button data-act="tab" data-tab="leads" class="${lateLeads ? 'hot' : ''}"><span class="v">${d.waiting.length}</span><span class="k">מחכים לתשובה</span></button>
       <button data-act="tab" data-tab="clients"><span class="v">${d.releases.length}</span><span class="k">שחרורים קרובים</span></button>
     </div>
@@ -491,7 +499,7 @@ export function handledView(q) {
     .filter(isDone)
     .sort((a, b) => (b.released_on || '').localeCompare(a.released_on || ''));
   const months = [...new Set(list.map((c) => monthKey(c.released_on)))];
-  const linOpen = list.filter((c) => +c.lin_cost > 0 && c.lin_paid !== true);
+  const linOpen = list.filter((c) => +c.lin_cost > 0 && !linPaid(c));
   const unpriced = list.filter((c) => !(+c.amount > 0)).length;
   const body = list.length
     ? `<p class="note">לקוחות שהחשבון שלהם שוחרר ואין להם חוב פתוח. לקוח ששוחרר ועוד חייב נשאר ב"לקוחות" תחת "נשאר לגבות", ועובר לכאן כשהוא משלם הכול.${
@@ -517,28 +525,50 @@ export function handledView(q) {
 
 // ---------- כסף ----------
 
-export function moneyView() {
+// A month as he says it: "נובמבר", with the year only when it is not this year.
+const monthLabel = (m) => monthName(m) + (m.slice(0, 4) !== today().slice(0, 4) ? ' ' + m.slice(0, 4) : '');
+
+// The months that can be picked: from the first payment up to this month, newest first.
+function payMonths(pays) {
+  const cur = monthKey(today());
+  let first = cur;
+  for (const p of pays) if (p.day && monthKey(p.day) < first) first = monthKey(p.day);
+  const out = [];
+  for (let k = cur; k >= first && out.length < 60; k = monthKey(addDays(k + '-01', -1))) out.push(k);
+  return out;
+}
+
+export function moneyView(sel) {
   const all = visible();
   const won = all.filter(isWon);
-  const m = monthKey(today());
   const pays = won.flatMap((c) => (c.payments || []).map((p) => ({ ...p, c })));
-  const thisMonth = pays.filter((p) => monthKey(p.day) === m).reduce((s, p) => s + p.amount, 0);
+  // The month he picked (this month unless he chose another one).
+  const months = payMonths(pays);
+  const cur = months[0];
+  const m = months.includes(sel) ? sel : cur;
+  const inMonth = pays.filter((p) => monthKey(p.day) === m).sort((a, b) => b.day.localeCompare(a.day));
+  const thisMonth = inMonth.reduce((s, p) => s + p.amount, 0);
   const prevKey = monthKey(addDays(m + '-01', -1));
   const lastMonth = pays.filter((p) => monthKey(p.day) === prevKey).reduce((s, p) => s + p.amount, 0);
+  const payers = new Set(inMonth.map((p) => p.c.id)).size;
   const owing = won.filter((c) => owed(c) > 0);
   const owedAll = owing.reduce((s, c) => s + owed(c), 0);
   const due = owing.filter(isDue).sort((a, b) => owedDays(b) - owedDays(a) || owed(b) - owed(a));
   const dueSum = due.reduce((s, c) => s + owed(c), 0);
   const later = owing.filter((c) => !isDue(c)).sort((a, b) => (owedDueDay(a) || a.release || '9').localeCompare(owedDueDay(b) || b.release || '9'));
   const noPrice = won.filter((c) => !(+c.amount > 0)).length;
-  const recent = pays.sort((a, b) => b.day.localeCompare(a.day)).slice(0, 12);
   // His side: Lin's fee per case that he has not paid her yet.
-  const linOpen = won.filter((c) => +c.lin_cost > 0 && c.lin_paid !== true).sort((a, b) => (a.released_on || '9').localeCompare(b.released_on || '9'));
+  const linOpen = won.filter((c) => +c.lin_cost > 0 && !linPaid(c)).sort((a, b) => (a.released_on || '9').localeCompare(b.released_on || '9'));
   const linRows = linOpen.map(
     (c) => `<div class="row" role="button" tabindex="0" data-act="open" data-id="${c.id}">
       ${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="m">${meta(c.problem, c.released_on ? 'שוחרר ' + fmtDay(c.released_on) : 'עוד לא שוחרר')}</div></div>
-      <div class="end big">${money(c.lin_cost)}</div></div>`
+      <div class="end"><div class="big">${money(c.lin_cost)}</div>${linStatus(c) === 'closed' ? '<div class="small">לין סגרה</div>' : ''}</div></div>`
   );
+  // Lin's invoices that are not paid yet, each with how its total compares with her fees.
+  const invRows = [...files.invoices.values()]
+    .filter((i) => !i.paid_on)
+    .sort((a, b) => (b.issued_on || b.created_at || '').localeCompare(a.issued_on || a.created_at || ''))
+    .map(invoiceRow);
 
   // Everything still unpaid, split into "collect now" and "collect later".
   const laterSum = owedAll - dueSum;
@@ -555,31 +585,46 @@ export function moneyView() {
       ${split}
     </div>
     <div class="mcard">
-      <div class="k">נכנס החודש</div>
+      <div class="k">${m === cur ? 'נכנס החודש' : 'נכנס ב' + monthLabel(m)}</div>
       <div class="v">${money(thisMonth)}</div>
-      <div class="d">חודש שעבר: ${money(lastMonth)}</div>
+      <div class="d">${inMonth.length ? plural(inMonth.length, 'תשלום אחד', 'תשלומים') + (payers > 1 ? ' מ־' + payers + ' לקוחות' : payers === 1 && inMonth.length > 1 ? ' מלקוח אחד' : '') : 'לא נרשמו תשלומים'}</div>
+      <div class="d">ב${monthLabel(prevKey)}: ${money(lastMonth)}</div>
     </div>
   </div>`;
+  // Pick a month: each chip shows that month's payments and its total.
+  const monthSeg = months.length > 1
+    ? `<div class="seg" role="group" aria-label="בחירת חודש">${months
+        .map((k) => `<button class="${k === m ? 'on' : ''}" data-act="filter" data-k="month" data-v="${k}" aria-pressed="${k === m}">${k === cur ? 'החודש' : monthLabel(k)}</button>`)
+        .join('')}</div>`
+    : '';
   const missing = noPrice
     ? `<div class="warnbox">${noPrice === 1 ? 'ללקוח אחד' : 'ל־' + noPrice + ' לקוחות'} אין מחיר, ולכן הם לא נספרים בסכום. <button class="link" data-act="goto" data-tab="clients" data-k="clients" data-v="noprice" style="color:inherit;font-weight:600;text-decoration:underline">להשלים מחירים</button></div>`
     : '';
 
-  const payRows = recent.map(
+  const payRows = inMonth.map(
     (p) => `<div class="row" role="button" tabindex="0" data-act="open" data-id="${p.c.id}">
       ${avatar(p.c)}<div class="main"><div class="t">${who(p.c)}</div><div class="m">${esc(fmtDay(p.day))}${p.note ? '  ·  ' + esc(p.note) : ''}</div></div>
       <div class="end big ok-tx">${money(p.amount)}</div></div>`
   );
+  const payTitle = (m === cur ? 'תשלומים החודש' : 'תשלומים ב' + monthLabel(m)) + (thisMonth ? ' · ' + money(thisMonth) : '');
+  const paySec = payRows.length
+    ? section(payTitle, payRows, '', ['check', 'green'])
+    : pays.length
+      ? `<div class="sec list empty"><b>לא נרשמו תשלומים ב${m === cur ? 'חודש הזה' : monthLabel(m)}</b>תשלום נספר לפי היום שבו נכנס הכסף.</div>`
+      : '';
   return (
-    header('כסף', 'כמה נשאר לגבות, ממי ומתי') +
+    header('כסף', 'כמה נכנס, כמה נשאר לגבות, ממי ומתי') +
+    monthSeg +
     stats +
     missing +
     cols(
       section('לגבות עכשיו', due.map((c) => clientRow(c)), '', ['coin', 'red']) +
         section('לגבות בהמשך', later.map((c) => clientRow(c)), '', ['calendar', 'blue']),
-      section('תשלומים אחרונים', payRows, '', ['check', 'green']) +
+      paySec +
+        section('חשבוניות של לין לתשלום', invRows, '', ['clip', 'amber']) +
         section('לשלם ללין' + (linOpen.length ? ' · ' + money(linOpen.reduce((s, c) => s + +c.lin_cost, 0)) : ''), linRows, '', ['coin', 'amber'])
     ) +
-    (!owing.length && !recent.length ? `<div class="sec list empty"><b>אין עדיין תשלומים</b>כשלקוח ישלם, התשלום יופיע כאן.</div>` : '')
+    (!owing.length && !pays.length ? `<div class="sec list empty"><b>אין עדיין תשלומים</b>כשלקוח ישלם, התשלום יופיע כאן.</div>` : '')
   );
 }
 
@@ -703,9 +748,9 @@ function incomeBars(all) {
   const max = Math.max(1, ...Object.values(sums));
   const cur = monthKey(today());
   const bars = months
-    .map((m) => `<div class="b ${m === cur ? 'cur' : ''}"><em>${sums[m] ? Math.round(sums[m] / 100) / 10 + 'K' : ''}</em><i style="height:${Math.round((sums[m] / max) * 100)}%"></i><span>${monthName(m)}</span></div>`)
+    .map((m) => `<div class="b ${m === cur ? 'cur' : ''}" role="button" tabindex="0" data-act="goto" data-tab="money" data-k="month" data-v="${m}" aria-label="התשלומים של ${monthName(m)}"><em>${sums[m] ? Math.round(sums[m] / 100) / 10 + 'K' : ''}</em><i style="height:${Math.round((sums[m] / max) * 100)}%"></i><span>${monthName(m)}</span></div>`)
     .join('');
-  return `<section class="sec">${secHead('הכנסות לפי חודש', ['coin', 'green'])}<div class="list"><div class="bars">${bars}</div><p class="note" style="margin:8px 14px 12px">לפי יום התשלום, באלפי שקלים</p></div></section>`;
+  return `<section class="sec">${secHead('הכנסות לפי חודש', ['coin', 'green'])}<div class="list"><div class="bars">${bars}</div><p class="note" style="margin:8px 14px 12px">לפי יום התשלום, באלפי שקלים. לחיצה על חודש מראה את התשלומים שלו.</p></div></section>`;
 }
 
 // ---------- Header ----------
@@ -821,8 +866,6 @@ export function caseSheet(c) {
     ['נחסם', c.blocked_on ? fmtDay(c.blocked_on) : ''],
     ['צפי שחרור', c.release ? fmtDay(c.release) + (c.released_on ? '' : ' (' + relDay(c.release) + ')') : ''],
     ['שוחרר', c.released_on ? fmtDay(c.released_on) : ''],
-    ['עלות מול לין', +c.lin_cost > 0 ? money(c.lin_cost) + (c.lin_paid === true ? ' · שולם ללין' : c.lin_paid === false ? ' · עוד לא שולם ללין' : '') : ''],
-    ['חשבונית של לין', c.lin_invoice ? esc(c.lin_invoice) : ''],
   ]
     .filter(([, v]) => v)
     .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`)
@@ -849,10 +892,173 @@ export function caseSheet(c) {
     <div><span class="tag ${isWon(c) ? 'green' : c.stage === 'lost' ? '' : 'blue'}">${isWon(c) ? 'לקוח' : 'פנייה: ' + (inForms(c) ? FORM_LABEL : STAGES[c.stage])}</span> ${c.stage === 'new' ? timerChip(c) : ''}</div>
     ${formNote}${hero}${contact}${flow}
     ${kv ? `<div class="card"><h4>פרטים</h4><dl class="kv">${kv}</dl>${!c.problem || !c.source ? `<button class="btn ghost" style="margin-top:10px;width:100%" data-act="edit" data-id="${c.id}">להשלים פרטים חסרים</button>` : ''}</div>` : `<div class="card"><button class="btn" style="width:100%" data-act="edit" data-id="${c.id}">להוסיף פרטים</button></div>`}
+    ${acctCard(c)}${isWon(c) ? linCard(c) : ''}${docsCard(c)}
     ${pays}
     <div class="card"><h4>הערות</h4><textarea class="input" data-note="${c.id}" placeholder="מה סיכמתם, מה חסר, כל דבר שחשוב לזכור">${esc(c.notes)}</textarea></div>
     <div class="card"><h4>מה קרה עד עכשיו</h4><ul class="timeline">${log}</ul></div>
     <div class="actions">${undo}<button class="btn danger ghost" data-act="delete" data-id="${c.id}">מחיקת ${isWon(c) ? 'הלקוח' : 'הפנייה'}</button></div>`;
+}
+
+// ---------- The full client file: account, Lin, documents ----------
+// These parts live beside the case on the server (casefile.js), so Lin can see and fill them too.
+
+// A short line for when the shared parts are not there yet.
+function fileState() {
+  if (!hasApi() || (!state.cfg.demo && !state.cfg.session)) return '<p class="hint" style="margin:0">החלק הזה נשמר בענן. צריך להתחבר בהגדרות.</p>';
+  if (!files.loaded)
+    return `<p class="hint" style="margin:0">${
+      files.notReady ? 'החלק הזה עוד לא הופעל בענן.' : files.error ? 'לא נטען מהענן: ' + esc(files.error) + '. ינסה שוב בסנכרון הבא.' : 'נטען מהענן…'
+    }</p>`;
+  return '';
+}
+
+const copyBtn = (v) => `<button class="link small" data-act="copy" data-v="${esc(v)}">העתקה</button>`;
+const isUrl = (v) => /^https?:\/\/\S+$/i.test(v || '');
+const byWhom = (f) => (f && f.updated_by && state.cfg.session?.user_id && f.updated_by !== state.cfg.session.user_id ? 'לין' : '');
+
+function acctCard(c) {
+  const wait = fileState();
+  const f = fileOf(c) || {};
+  const kv = [
+    ['מייל מאובטח', f.acct_email ? `<span dir="ltr">${esc(f.acct_email)}</span> ${copyBtn(f.acct_email)}` : ''],
+    ['קישור לחשבון', f.acct_link ? (isUrl(f.acct_link) ? `<a href="${esc(f.acct_link)}" target="_blank" rel="noopener noreferrer" dir="ltr">פתיחה</a> ${copyBtn(f.acct_link)}` : `<span dir="ltr">${esc(f.acct_link)}</span>`) : ''],
+    ['פלטפורמה', esc(f.platform)],
+    ['תקלה', esc(f.issue)],
+    ['מפתח טלפון', f.key_phone ? `<span dir="ltr" class="key">${esc(f.key_phone)}</span> ${copyBtn(f.key_phone)}` : ''],
+    ['מפתח מייל', f.key_email ? `<span dir="ltr" class="key">${esc(f.key_email)}</span> ${copyBtn(f.key_email)}` : ''],
+  ]
+    .filter(([, v]) => v)
+    .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`)
+    .join('');
+  const btn = `<button class="btn ghost" style="margin-top:10px;width:100%" data-act="acct" data-id="${c.id}">${kv ? 'עריכת פרטי החשבון' : 'להוסיף פרטי חשבון'}</button>`;
+  return `<div class="card"><h4>פרטי החשבון</h4>${wait || (kv ? `<dl class="kv">${kv}</dl>` : '<p class="hint" style="margin:0">עוד לא נרשמו המייל המאובטח, הקישור והמפתחות.</p>') + btn}</div>`;
+}
+
+const STATUS_TAG = { '': 'blue', closed: 'amber', paid: 'green' };
+function linCard(c) {
+  const wait = fileState();
+  const f = fileOf(c) || {};
+  const st = linStatus(c);
+  const inv = invoiceNo(c);
+  const invRow = invoiceOf(c);
+  const kv = [
+    ['העלות מול לין', +c.lin_cost > 0 ? money(c.lin_cost) : '<span class="faint">לא נרשמה</span>'],
+    ['חשבונית', inv ? (invRow ? `<button class="link" data-act="invoice" data-n="${esc(inv)}">${esc(inv)}</button>${invRow.paid_on ? ' · שולמה' : ''}` : esc(inv) + ' <span class="faint">(לין עוד לא העלתה אותה)</span>') : ''],
+    ['המכתב נשלח', f.sent_on ? fmtDay(f.sent_on) : ''],
+    ['נפתר', f.solved ? SOLVED[f.solved] : ''],
+    ['הערה של לין', f.note ? esc(f.note) : ''],
+  ]
+    .filter(([, v]) => v)
+    .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`)
+    .join('');
+  const by = byWhom(f);
+  const when = f.updated_at ? `<p class="hint" style="margin:8px 0 0">${by ? by + ' עדכנה' : 'עודכן'} ${esc(fmtMoment(f.updated_at))}</p>` : '';
+  const bar = wait
+    ? ''
+    : `<div class="stagebar" style="grid-template-columns:repeat(3,1fr);margin:0 0 12px">${Object.entries(LIN_STATUS)
+        .map(([v, l]) => `<button class="${st === v ? 'on' : ''}" data-act="linStatus" data-id="${c.id}" data-v="${v}">${l}</button>`)
+        .join('')}</div>`;
+  return `<div class="card"><h4>מול לין <span class="tag ${STATUS_TAG[st]}">${LIN_STATUS[st]}</span></h4>${bar}<dl class="kv">${kv}</dl>${when}${
+    wait || `<button class="btn ghost" style="margin-top:10px;width:100%" data-act="linEdit" data-id="${c.id}">עריכה: עלות, חשבונית, מכתב</button>`
+  }</div>`;
+}
+
+const fileInput = (c, kind, label, primary) =>
+  `<label class="btn${primary ? '' : ' ghost'} upload">${icon('clip', 'sm')}${label}<input type="file" accept="${FILE_ACCEPT}" data-upload="${kind}" data-id="${c.id}" hidden></label>`;
+
+function docsCard(c) {
+  const wait = fileState();
+  const docs = docsOf(c);
+  const has = (k) => docs.some((d) => d.kind === k);
+  const list = docs
+    .map(
+      (d) => `<li><span class="x"><b>${esc(DOC_KINDS[d.kind] || 'מסמך')}</b>${d.kind === 'private' ? ' <span class="faint">(לין לא רואה)</span>' : ''}${d.name ? ' · ' + esc(d.name) : ''}</span><span class="w">${esc(fmtMoment(d.created_at))}</span>
+        <button class="btn small-btn" data-act="openDoc" data-path="${esc(d.path)}">פתיחה</button></li>`
+    )
+    .join('');
+  const missing = [!has('letter') ? 'המכתב של לין' : '', !has('poa') ? 'ייפוי הכוח' : ''].filter(Boolean);
+  return `<div class="card"><h4>מסמכים</h4>${
+    wait ||
+    `${list ? `<ul class="docs">${list}</ul>` : ''}${missing.length && isWon(c) ? `<p class="hint" style="margin:${list ? '10px' : '0'} 0 0">חסר: ${missing.join(' ו')}.</p>` : !list ? '<p class="hint" style="margin:0">עוד אין מסמכים.</p>' : ''}
+    <div class="actions wrap">${fileInput(c, 'letter', 'המכתב של לין', !has('letter') && isWon(c))}${fileInput(c, 'poa', 'ייפוי כוח')}${fileInput(c, 'other', 'מסמך אחר')}${fileInput(c, 'private', 'מסמך פרטי')}</div>
+    <p class="hint" style="margin:8px 0 0">לין רואה את כל המסמכים של לקוח שסגר, חוץ מ"מסמך פרטי". הסכם חתום או כל דבר שיש בו מחיר כדאי להעלות כמסמך פרטי.</p>`
+  }</div>`;
+}
+
+export function acctSheet(c, d) {
+  const f = (k, label, type = 'text', ltr = true) =>
+    `<div class="field"><label for="a_${k}">${label}</label><input id="a_${k}" class="input" type="${type}"${ltr ? ' dir="ltr"' : ''} data-draft="${k}" value="${esc(d[k] || '')}"></div>`;
+  return `<div class="grab"></div>
+    <div class="sheet-h"><h3>פרטי החשבון של ${who(c)}</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
+    <p class="hint">מה שנרשם כאן נראה גם ללין, והיא יכולה למלא ולתקן.</p>
+    ${f('acct_email', 'המייל המאובטח שפתחנו לחשבון', 'email')}
+    ${f('acct_link', 'קישור לחשבון', 'url')}
+    <div class="two">${f('platform', 'פלטפורמה', 'text', false)}${f('issue', 'תקלה', 'text', false)}</div>
+    ${f('key_phone', 'מפתח טלפון')}
+    ${f('key_email', 'מפתח מייל')}
+    <div class="sticky-save"><button class="btn primary" data-act="saveAcct" data-id="${c.id}" ${d.busy ? 'disabled' : ''}>${d.busy ? 'שומר…' : 'שמירה'}</button></div>`;
+}
+
+export function linSheet(c, d) {
+  return `<div class="grab"></div>
+    <div class="sheet-h"><h3>מול לין: ${who(c)}</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
+    <div class="two">
+      <div class="field"><label for="l_cost">העלות מול לין ₪</label><input id="l_cost" class="input" type="number" inputmode="numeric" data-draft="lin_cost" value="${esc(d.lin_cost || '')}"></div>
+      <div class="field"><label for="l_inv">מספר החשבונית של לין</label><input id="l_inv" class="input" dir="ltr" data-draft="invoice_no" value="${esc(d.invoice_no || '')}"></div>
+    </div>
+    <p class="hint">לין רואה את העלות הזו, כי זה התשלום שלה. כמה הלקוח שילם לך היא לא רואה.</p>
+    <div class="field"><label>איפה התיק עומד</label>${chipsKV('status', Object.entries(LIN_STATUS), d.status)}</div>
+    <div class="field"><label for="l_sent">המכתב נשלח ב</label><input id="l_sent" class="input" type="date" data-draft="sent_on" value="${esc(d.sent_on || '')}"></div>
+    <div class="field"><label>נפתר?</label>${chipsKV('solved', Object.entries(SOLVED), d.solved)}</div>
+    <div class="field"><label for="l_note">הערה (לין רואה)</label><textarea id="l_note" class="input" data-draft="note">${esc(d.note || '')}</textarea></div>
+    <div class="sticky-save"><button class="btn primary" data-act="saveLin" data-id="${c.id}" ${d.busy ? 'disabled' : ''}>${d.busy ? 'שומר…' : 'שמירה'}</button></div>`;
+}
+
+function invoiceRow(inv) {
+  const k = invoiceCheck(inv);
+  const say = !k.cases.length
+    ? '<span class="warm-tx">אף תיק לא מסומן עם החשבונית הזו</span>'
+    : plural(k.cases.length, 'תיק אחד', 'תיקים') + (k.ok ? '' : k.withVat ? ', כולל מע״מ' : k.gap != null ? `, <span class="warm-tx">פער ${money(Math.abs(k.gap))}</span>` : '');
+  return `<div class="row" role="button" tabindex="0" data-act="invoice" data-n="${esc(inv.number)}">
+    <div class="main"><div class="t">חשבונית ${esc(inv.number)}</div><div class="m">${inv.issued_on ? esc(fmtDay(inv.issued_on)) + '  ·  ' : ''}${say}</div></div>
+    <div class="end"><div class="big">${inv.total != null ? money(inv.total) : '—'}</div><div class="small">${inv.paid_on ? 'שולמה ' + esc(fmtDay(inv.paid_on)) : 'לא שולמה'}</div></div></div>`;
+}
+
+export function invoiceSheet(number) {
+  const inv = files.invoices.get(number);
+  if (!inv) return null;
+  const k = invoiceCheck(inv);
+  const rows = k.cases
+    .map(
+      (c) => `<div class="row" role="button" tabindex="0" data-act="open" data-id="${c.id}"><div class="main"><div class="t">${who(c)}</div><div class="m">${esc(LIN_STATUS[linStatus(c)])}</div></div>
+      <div class="end big">${+c.lin_cost > 0 ? money(c.lin_cost) : '<span class="tag amber">חסרה עלות</span>'}</div></div>`
+    )
+    .join('');
+  let verdict;
+  if (!k.cases.length) verdict = '<div class="warnbox">אף תיק לא מסומן עם החשבונית הזו. לין מסמנת את התיקים כשהיא מעלה את החשבונית, ואפשר גם בכרטיס של כל לקוח.</div>';
+  else if (k.total == null) verdict = '<div class="warnbox">לא נרשם סכום לחשבונית, אז אין עם מה להשוות.</div>';
+  else if (k.ok) verdict = `<div class="okbox">הסכום מתאים: ${money(k.total)} בחשבונית, ${money(k.sum)} לפי העלויות של התיקים.</div>`;
+  else if (k.withVat) verdict = `<div class="okbox">הסכום מתאים כולל מע״מ: ${money(k.sum)} עלויות ועוד 18%, ${money(k.total)} בחשבונית.</div>`;
+  else
+    verdict = `<div class="warnbox">לא מתאים: בחשבונית ${money(k.total)}, לפי העלויות של התיקים ${money(k.sum)}. ${k.gap > 0 ? 'החשבונית גבוהה ב־' : 'החשבונית נמוכה ב־'}${money(Math.abs(k.gap))}.${
+      k.missing ? ' ' + (k.missing === 1 ? 'לתיק אחד' : 'ל־' + k.missing + ' תיקים') + ' לא נרשמה עלות.' : ''
+    }</div>`;
+  return `<div class="grab"></div>
+    <div class="sheet-h"><h3>חשבונית ${esc(inv.number)} של לין</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
+    <dl class="kv" style="margin-top:6px">
+      <dt>סכום</dt><dd>${inv.total != null ? money(inv.total) : '—'}</dd>
+      ${inv.issued_on ? `<dt>תאריך</dt><dd>${esc(fmtDay(inv.issued_on, true))}</dd>` : ''}
+      <dt>תשלום</dt><dd>${inv.paid_on ? 'שולמה ב־' + esc(fmtDay(inv.paid_on)) : '<span class="late-tx">עוד לא שולמה</span>'}</dd>
+      ${inv.note ? `<dt>הערה</dt><dd>${esc(inv.note)}</dd>` : ''}
+    </dl>
+    ${verdict}
+    <div class="actions">${inv.file_path ? `<button class="btn" data-act="openDoc" data-path="${esc(inv.file_path)}">${icon('clip', 'sm')}פתיחת החשבונית</button>` : '<span class="hint">לין עוד לא העלתה את הקובץ</span>'}</div>
+    ${rows ? `<div class="sec list" style="margin-top:14px">${rows}</div>` : ''}
+    <div class="sticky-save">${
+      inv.paid_on
+        ? `<button class="btn ghost" data-act="invoicePaid" data-n="${esc(inv.number)}" data-v="0">ביטול הסימון ששולמה</button>`
+        : `<button class="btn primary" data-act="invoicePaid" data-n="${esc(inv.number)}" data-v="1">${icon('check', 'sm')}שילמתי ללין את החשבונית</button>`
+    }</div>`;
 }
 
 // ---------- Forms ----------
@@ -1140,12 +1346,7 @@ export function editSheet(c, d) {
       <div class="field"><label for="e_released">שוחרר בפועל</label><input id="e_released" class="input" type="date" data-draft="released_on" value="${esc(d.released_on || '')}"></div>
       <div class="field"><label for="e_collect">לגבות את היתרה ב</label><input id="e_collect" class="input" type="date" data-draft="collect_on" value="${esc(d.collect_on || '')}"></div>
     </div>
-    <p class="hint">בלי יום לגבייה, היתרה נגבית בשחרור.</p>
-    <div class="two">
-      <div class="field"><label for="e_lin">עלות מול לין ₪</label><input id="e_lin" class="input" type="number" inputmode="numeric" data-draft="lin_cost" value="${esc(d.lin_cost || '')}"></div>
-      <div class="field"><label for="e_lininv">מספר החשבונית של לין</label><input id="e_lininv" class="input" dir="ltr" data-draft="lin_invoice" value="${esc(d.lin_invoice || '')}"></div>
-    </div>
-    <div class="field"><label>שילמת ללין?</label>${chips('lin_paid', ['שולם ללין', 'עוד לא שולם'], d.lin_paid)}</div>` : ''}
+    <p class="hint">בלי יום לגבייה, היתרה נגבית בשחרור. העלות מול לין, החשבונית שלה והתשלום לה נמצאים בכרטיס, בחלק "מול לין".</p>` : ''}
     <div class="field"><label for="e_entered">מתי פנה</label><input id="e_entered" class="input" type="datetime-local" data-draft="entered_local" value="${esc(d.entered_local || '')}"></div>
     <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveEdit" data-id="${c.id}" ${pe.block ? 'disabled' : ''}>שמירת השינויים</button></div>`;
 }

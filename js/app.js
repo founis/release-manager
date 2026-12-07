@@ -1,12 +1,14 @@
 // The controller: which screen is shown, what each tap does, timers and sync.
 import { $, $$, esc, today, nowIso, normPhone, waNumber, telHref, money, fmtMoment, fmtDay, dayOf, addDays } from './util.js';
 import { state, load, loadDemo, onChange, commit, remove, byId, visible, setCfg, setProducts, backupJson, importJson, refresh } from './store.js';
-import { cloud, configured, pull, connect, connectLink, readConnectCode, signIn, signOut } from './cloud.js';
+import { cloud, configured, pull, connect, connectLink, readConnectCode, signIn, signOut, headers, onPulled } from './cloud.js';
+import * as F from './casefile.js';
+import { realApi, demoApi, checkFile } from './shared.js';
 import * as M from './model.js';
 import * as V from './views.js';
 import { parseLead } from './parse.js';
 import { icon } from './icons.js';
-import { demoCases, demoProducts } from './demo.js';
+import { demoCases, demoProducts, demoFiles } from './demo.js';
 import { products, productById, productOf, productFor, amounts, firstPay, snapshot } from './products.js';
 
 const ui = { tab: 'today', leads: 'open', clients: 'process', numbers: 'month', q: '' };
@@ -35,7 +37,7 @@ function viewHtml() {
     case 'forms': return V.formsView(ui.q);
     case 'clients': return V.clientsView(ui.clients, ui.q);
     case 'handled': return V.handledView(ui.q);
-    case 'money': return V.moneyView();
+    case 'money': return V.moneyView(ui.month);
     case 'numbers': return V.numbersView(ui.numbers);
     default: return V.todayView();
   }
@@ -92,6 +94,9 @@ function sheetHtml() {
     case 'drop': return c && !c.deleted ? V.dropSheet(c) : null;
     case 'trash': return V.trashSheet();
     case 'tidy': return V.tidySheet(tidyCurrent(), tidyInfo());
+    case 'acct': return c && !c.deleted ? V.acctSheet(c, d) : null;
+    case 'lin': return c && !c.deleted ? V.linSheet(c, d) : null;
+    case 'invoice': return V.invoiceSheet(d.number);
   }
   return null;
 }
@@ -249,8 +254,9 @@ function download(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+const LIN_WORDS = { '': 'בטיפול', closed: 'נסגר, ממתין לתשלום', paid: 'שולם ללין' };
 function csv() {
-  const cols = ['שם', 'טלפון', 'שלב', 'מקור', 'פנה דרך', 'בעיה', 'פנה ב', 'הפך ללקוח ב', 'מחיר', 'שולם', 'נשאר לגבות', 'לגבות ב', 'נחסם', 'צפי שחרור', 'שוחרר', 'עלות מול לין', 'שולם ללין', 'חשבונית של לין', 'סיבה שלא נסגר', 'הערות'];
+  const cols = ['שם', 'טלפון', 'שלב', 'מקור', 'פנה דרך', 'בעיה', 'פנה ב', 'הפך ללקוח ב', 'מחיר', 'שולם', 'נשאר לגבות', 'לגבות ב', 'נחסם', 'צפי שחרור', 'שוחרר', 'עלות מול לין', 'מצב מול לין', 'חשבונית של לין', 'מייל מאובטח', 'פלטפורמה', 'סיבה שלא נסגר', 'הערות'];
   // A name from a website form could start like a formula; Excel then shows it as plain text.
   const q = (v) => {
     let t = String(v ?? '');
@@ -258,7 +264,7 @@ function csv() {
     return '"' + t.replace(/"/g, '""') + '"';
   };
   const rows = visible().map((c) =>
-    [c.name, c.phone, M.inForms(c) ? M.FORM_LABEL : M.STAGES[c.stage], c.source, c.channel, c.problem, dayOf(c.entered_at), dayOf(c.closed_at), c.amount || '', M.paid(c) || '', M.owed(c) || '', M.owedDueDay(c) || (M.owed(c) ? 'בשחרור' : ''), c.blocked_on, c.release, c.released_on, c.lin_cost || '', c.lin_paid === true ? 'כן' : c.lin_paid === false ? 'לא' : '', c.lin_invoice || '', c.lost_reason, c.notes]
+    [c.name, c.phone, M.inForms(c) ? M.FORM_LABEL : M.STAGES[c.stage], c.source, c.channel, c.problem, dayOf(c.entered_at), dayOf(c.closed_at), c.amount || '', M.paid(c) || '', M.owed(c) || '', M.owedDueDay(c) || (M.owed(c) ? 'בשחרור' : ''), c.blocked_on, c.release, c.released_on, c.lin_cost || '', M.isWon(c) ? LIN_WORDS[F.linStatus(c)] : '', F.invoiceNo(c), F.fileOf(c)?.acct_email || '', F.fileOf(c)?.platform || '', c.lost_reason, c.notes]
       .map(q)
       .join(',')
   );
@@ -625,7 +631,6 @@ const actions = {
     openSheet('edit', c.id, {
       name: c.name, phone: c.phone, problem: c.problem, source: c.source, channel: c.channel, amount: c.amount || '',
       blocked_on: c.blocked_on, release: c.release, released_on: c.released_on, collect_on: c.collect_on || '', entered_local: toLocalInput(c.entered_at),
-      lin_cost: c.lin_cost || '', lin_paid: c.lin_paid === true ? 'שולם ללין' : c.lin_paid === false ? 'עוד לא שולם' : '', lin_invoice: c.lin_invoice || '',
       // "שולם בפועל" starts at what is recorded; paid0 tells an untouched field from a changed one.
       ...(M.isWon(c) ? { paid: String(M.paid(c)), paid0: String(M.paid(c)) } : {}),
     });
@@ -651,10 +656,6 @@ const actions = {
       else M.fillRelease(c, state.cfg.blockDays); // an empty expected release is computed from the block day
       c.released_on = d.released_on || null;
       M.setCollect(c, d.collect_on || null);
-      // What this case costs him with Lin (her fee), whether he paid her, and her invoice number.
-      c.lin_cost = +d.lin_cost || 0;
-      c.lin_paid = d.lin_paid === 'שולם ללין' ? true : d.lin_paid === 'עוד לא שולם' ? false : null;
-      c.lin_invoice = (d.lin_invoice || '').trim();
     }
     if (d.entered_local) c.entered_at = new Date(d.entered_local).toISOString();
     M.addLog(c, 'הפרטים עודכנו');
@@ -892,7 +893,121 @@ const actions = {
   csv() {
     download('לקוחות-ופניות-' + today() + '.csv', csv(), 'text/csv;charset=utf-8');
   },
+
+  // ---------- the full client file ----------
+  acct(el) {
+    const f = F.fileOf(byId(el.dataset.id)) || {};
+    openSheet('acct', el.dataset.id, { acct_email: f.acct_email, acct_link: f.acct_link, platform: f.platform, issue: f.issue, key_phone: f.key_phone, key_email: f.key_email });
+  },
+  async saveAcct(el) {
+    const c = byId(el.dataset.id);
+    const d = sheet.draft;
+    await saveShared(c, { acct_email: d.acct_email, acct_link: d.acct_link, platform: d.platform, issue: d.issue, key_phone: d.key_phone, key_email: d.key_email }, 'פרטי החשבון נשמרו');
+  },
+  linEdit(el) {
+    const c = byId(el.dataset.id);
+    const f = F.fileOf(c) || {};
+    openSheet('lin', c.id, { lin_cost: c.lin_cost || '', invoice_no: F.invoiceNo(c), status: F.linStatus(c), sent_on: f.sent_on || '', solved: f.solved || '', note: f.note || '' });
+  },
+  async saveLin(el) {
+    const c = byId(el.dataset.id);
+    const d = sheet.draft;
+    const cost = +d.lin_cost || 0;
+    if (cost !== (+c.lin_cost || 0)) {
+      c.lin_cost = cost;
+      M.addLog(c, cost ? 'העלות מול לין: ' + money(cost) : 'העלות מול לין נמחקה');
+      commit(c);
+    }
+    await saveShared(c, { invoice_no: d.invoice_no, status: d.status || '', sent_on: d.sent_on || null, solved: d.solved || '', note: d.note }, 'נשמר');
+  },
+  async linStatus(el) {
+    const c = byId(el.dataset.id);
+    const v = el.dataset.v;
+    if (F.linStatus(c) === v) return;
+    try {
+      await F.saveFile(c, { status: v });
+      toast('מול לין: ' + { '': 'בטיפול', closed: 'נסגר, ממתין לתשלום', paid: 'שולם' }[v]);
+    } catch (e) {
+      toast('לא נשמר: ' + e.message);
+    }
+  },
+  invoice(el) {
+    if (!F.files.invoices.get(el.dataset.n)) return toast('החשבונית הזו עוד לא הועלתה');
+    openSheet('invoice', null, { number: el.dataset.n });
+  },
+  async invoicePaid(el) {
+    const number = el.dataset.n;
+    const paidNow = el.dataset.v === '1';
+    const inv = F.files.invoices.get(number);
+    if (!inv) return;
+    const k = F.invoiceCheck(inv);
+    if (paidNow && !k.ok && !k.withVat && !confirm('הסכום בחשבונית לא מתאים לעלויות של התיקים. לסמן ששולמה בכל זאת?')) return;
+    try {
+      await F.saveInvoice({ number, paid_on: paidNow ? today() : null });
+      // The cases of a paid invoice are paid; taking the mark back leaves them waiting again.
+      await F.saveFiles(k.cases.map((c) => c.id), { status: paidNow ? 'paid' : 'closed' });
+      toast(paidNow ? 'סומן ששילמת ללין את החשבונית' : 'הסימון בוטל');
+    } catch (e) {
+      toast('לא נשמר: ' + e.message);
+    }
+  },
+  async openDoc(el) {
+    // The new tab opens now, inside the tap, so the phone does not block it; the link comes after.
+    const w = window.open('', '_blank');
+    if (w) w.opener = null;
+    try {
+      const url = await F.link(el.dataset.path);
+      if (w) w.location.replace(url);
+      else location.assign(url);
+    } catch (e) {
+      if (w) w.close();
+      toast('לא הצלחתי לפתוח: ' + e.message);
+    }
+  },
+  async copy(el) {
+    try {
+      await navigator.clipboard.writeText(el.dataset.v);
+      toast('הועתק');
+    } catch {
+      prompt('להעתקה:', el.dataset.v);
+    }
+  },
 };
+
+// Saves the shared part of a client file, then goes back to the card.
+async function saveShared(c, patch, done) {
+  if (!sheet || sheet.draft.busy) return;
+  sheet.draft.busy = true;
+  renderSheet();
+  try {
+    await F.saveFile(c, patch);
+    openSheet('case', c.id);
+    toast(done);
+  } catch (e) {
+    if (sheet) sheet.draft.busy = false;
+    renderSheet();
+    toast('לא נשמר: ' + e.message);
+  }
+}
+
+// A document chosen in the card goes straight up to the client's file.
+async function uploadDoc(input) {
+  const c = byId(input.dataset.id);
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!c || !file) return;
+  const bad = checkFile(file);
+  if (bad) return toast(bad);
+  toast('מעלה את הקובץ…');
+  try {
+    await F.addDoc(c, input.dataset.upload, file);
+    M.addLog(c, 'הועלה מסמך: ' + ({ letter: 'המכתב של לין', poa: 'ייפוי כוח', other: 'מסמך', private: 'מסמך פרטי' }[input.dataset.upload] || 'מסמך'));
+    commit(c);
+    toast('הקובץ נשמר בתיק');
+  } catch (e) {
+    toast('ההעלאה נכשלה: ' + e.message);
+  }
+}
 
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
@@ -947,6 +1062,8 @@ document.addEventListener('change', (e) => {
   } else if (sheet && t.dataset.draft) {
     sheet.draft[t.dataset.draft] = t.value;
     liveUpdate();
+  } else if (t.dataset.upload) {
+    uploadDoc(t);
   } else if (t.id === 'restoreFile' && t.files[0]) {
     t.files[0].text().then((text) => {
       try {
@@ -1001,9 +1118,19 @@ function lockScreen() {
 
 // ---------- Start ----------
 
+// An invitation or "forgot password" link from the database lands here (the site address); the page
+// that sets a password is lin.html, for Lin and for him alike.
+if (/[#&](access_token|error_code)=/.test(location.hash) && /type=(invite|recovery|magiclink|signup)|error_code=/.test(location.hash))
+  location.replace('lin.html' + location.hash);
+
 const demo = new URLSearchParams(location.search).has('demo');
 if (demo) loadDemo(demoCases(), demoProducts());
 else load();
+
+// The shared parts of each client file: the database, or memory in the demo.
+F.useApi(demo ? demoApi(demoFiles(state.cases)) : realApi(headers));
+onPulled(F.loadAll);
+if (demo) F.loadAll();
 
 // Redraw the open case after any change, except while a field in it is being typed in.
 const typingInSheet = () => {
@@ -1012,7 +1139,7 @@ const typingInSheet = () => {
 };
 onChange(() => {
   renderView();
-  if (sheet && sheet.kind === 'case' && !typingInSheet()) renderSheet();
+  if (sheet && (sheet.kind === 'case' || sheet.kind === 'invoice') && !typingInSheet()) renderSheet();
   else if (sheet && sheet.kind === 'settings') liveUpdate();
 });
 

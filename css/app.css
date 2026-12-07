@@ -284,6 +284,8 @@ table.t td.n, table.t th.n { text-align: left; }
 .bars .b.cur i { background: var(--ink); }
 .bars .b span { font-size: 11.5px; color: var(--muted); }
 .bars .b em { font-style: normal; font-size: 11px; color: var(--ink); font-weight: 600; }
+.bars .b[data-act] { cursor: pointer; }
+@media (hover: hover) { .bars .b[data-act]:hover i { filter: brightness(.9); } }
 .note { font-size: 12.5px; color: var(--muted); margin: 8px 4px 0; }
 
 /* ---------- Sheet (full card for one case, forms) ---------- */
@@ -496,3 +498,31 @@ textarea.input { min-height: 84px; resize: vertical; }
 .tidy-note { margin: 10px 0 0; padding: 10px 12px; border-radius: var(--r-md); background: var(--paper); font-size: 14px; white-space: pre-line; }
 .chip .c { margin-right: 6px; font-size: 12px; color: var(--muted); }
 .chip.on .c { color: inherit; opacity: .75; }
+
+/* 4.7: the full client file (account, Lin, documents) and Lin's screen. */
+.faint { color: var(--faint); }
+.okbox { margin-top: 12px; padding: 10px 12px; border-radius: var(--r-md); background: var(--ok-bg); color: var(--ok); font-size: 14px; }
+.kv .key { font-size: 13px; letter-spacing: .02em; word-break: break-all; }
+.card h4 .tag { margin-inline-start: 6px; vertical-align: 1px; }
+.actions.wrap { flex-wrap: wrap; }
+.btn.upload { position: relative; cursor: pointer; }
+.btn.upload:focus-within { outline: 2px solid var(--signal); outline-offset: 2px; }
+.docs { list-style: none; margin: 0; padding: 0; }
+.docs li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.docs li:last-child { border-bottom: 0; }
+.docs .x { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.docs .w { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.btn.small-btn { min-height: 34px; padding: 4px 12px; font-size: 13.5px; flex: none; }
+.picklist { display: grid; gap: 6px; margin-top: 8px; }
+.picklist label { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.picklist label:has(input:checked) { border-color: var(--signal); background: var(--signal-bg); }
+.picklist input { width: 18px; height: 18px; accent-color: var(--signal); flex: none; }
+.picklist .t { flex: 1; min-width: 0; }
+.picklist .m { color: var(--muted); font-size: 12.5px; }
+.picklist .end { font-weight: 600; }
+.lin-banner { margin: 10px 0 0; padding: 8px 12px; border-radius: var(--r-md); background: var(--warm-bg); color: var(--warm); font-size: 13.5px; }
+.signin { max-width: 380px; margin: 12vh auto 0; padding: 0 18px; }
+.signin h1 { font-size: 24px; margin: 0 0 4px; }
+.signin .btn { width: 100%; margin-top: 18px; }
+a.btn { text-decoration: none; }
+.actions.wrap .btn { flex: 1 1 auto; white-space: nowrap; }

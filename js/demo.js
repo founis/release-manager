@@ -59,3 +59,36 @@ export function demoCases() {
 
   return L;
 }
+
+// The shared client files of the demo: account details, Lin's status and invoices. Lin's fee is set
+// on a few sample clients here (memory only), so the invoice check has something to compare.
+export function demoFiles(cases) {
+  const by = (name) => cases.find((c) => c.name === name);
+  const days = (n) => addDays(today(), n);
+  const files = [];
+  const fee = (name, cost, file) => {
+    const c = by(name);
+    if (!c) return;
+    c.lin_cost = cost;
+    files.push({ case_id: c.id, acct_email: '', acct_link: '', platform: '', issue: '', key_phone: '', key_email: '', sent_on: null, solved: '', status: '', invoice_no: '', note: '', updated_at: new Date().toISOString(), ...file });
+  };
+  fee('משה דהן', 600, { acct_email: 'demo.secure1@example.com', platform: 'וואטסאפ', issue: 'נפרץ', sent_on: days(-28), solved: 'yes', status: 'paid', invoice_no: '2041', key_phone: 'DEMO-1111-2222', key_email: 'DEMO-AAAA-BBBB' });
+  fee('סיגל פרץ', 500, { acct_email: 'demo.secure2@example.com', acct_link: 'https://example.com/demo-account', platform: 'פייסבוק', issue: 'חשבון מושבת', sent_on: days(-36), solved: 'yes', status: 'closed', invoice_no: '2057' });
+  fee('אלון רביבו', 700, { platform: 'עמוד עסקי', sent_on: days(-90), solved: 'yes', status: 'closed', invoice_no: '2057' });
+  fee('תמר אוחיון', 400, { platform: 'וואטסאפ', solved: 'yes', status: 'closed' });
+  fee('גיל ברק', 600, { acct_email: 'demo.secure3@example.com', platform: 'וואטסאפ', issue: 'נחסם', sent_on: days(-20) });
+  return {
+    files,
+    invoices: [
+      { number: '2041', total: 600, issued_on: days(-3), paid_on: days(-1), note: '', file_path: '', created_at: new Date().toISOString() },
+      { number: '2057', total: 1200, issued_on: days(-1), paid_on: null, note: '', file_path: '', created_at: new Date().toISOString() },
+    ],
+    docs: [],
+  };
+}
+
+// What Lin's list returns for the demo: the same fields as lin_cases() in lin-docs.sql, and no others.
+export const linRows = (cases) =>
+  cases
+    .filter((c) => !c.deleted && c.stage === 'won')
+    .map((c) => ({ id: c.id, name: c.name || '', phone: c.phone || '', email: c.email || '', problem: c.problem || '', closed_at: c.closed_at, blocked_on: c.blocked_on, release: c.release, released_on: c.released_on, lin_cost: +c.lin_cost > 0 ? +c.lin_cost : null }));

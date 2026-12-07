@@ -5,14 +5,12 @@ import { state, setCfg, replaceAll, putMany, refresh, setPushHook, setProductsHo
 import { fromLegacy } from './model.js';
 import { nowIso } from './util.js';
 import { applyInbox } from './inbox.js';
+import { CLOUD_URL, CLOUD_KEY, authCall, sessionFrom, roleOf, LIN_SESSION_KEY } from './backend.js';
 
 export const cloud = { status: 'off', error: '' };
 
-// The one database this app ever talks to. It is fixed here, so no link, code or stored setting
-// can send his sign-in or his clients anywhere else. The publishable key is public by design:
-// in the database every table is locked to his own login.
-export const CLOUD_URL = 'https://nvdfacyxilcppnuraohl.supabase.co';
-const CLOUD_KEY = 'sb_publishable_i2sNiJ78cVvlxavFFUEnsA_ZQ82RIv8';
+// The one database this app ever talks to is fixed in backend.js.
+export { CLOUD_URL };
 export const configured = () => !state.cfg.demo;
 const base = () => CLOUD_URL;
 
@@ -26,30 +24,22 @@ function setStatus(s, error = '') {
 
 // ---------- Sign-in (used once the database requires a password) ----------
 
-async function authCall(path, body) {
-  const res = await fetch(base() + '/auth/v1/' + path, {
-    method: 'POST',
-    headers: { apikey: CLOUD_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error_description || data.msg || data.message || 'שגיאה ' + res.status);
-  return data;
-}
-
 function keepSession(d) {
-  setCfg({
-    session: {
-      access_token: d.access_token,
-      refresh_token: d.refresh_token,
-      expires_at: d.expires_at || Math.floor(Date.now() / 1000) + (d.expires_in || 3600),
-      email: d.user?.email || state.cfg.session?.email || '',
-    },
-  });
+  const s = sessionFrom(d, state.cfg.session?.email);
+  if (!s.user_id && state.cfg.session?.user_id) s.user_id = state.cfg.session.user_id;
+  setCfg({ session: s });
 }
 
+// Lin's login opens her own screen: it is never kept here, and nothing of his is loaded or sent.
 export async function signIn(email, password) {
-  keepSession(await authCall('token?grant_type=password', { email, password }));
+  const d = await authCall('token?grant_type=password', { email, password });
+  const s = sessionFrom(d, email);
+  if ((await roleOf(s)) === 'lin') {
+    localStorage.setItem(LIN_SESSION_KEY, JSON.stringify(s));
+    location.href = 'lin.html';
+    return false;
+  }
+  keepSession(d);
   return pull();
 }
 
@@ -81,7 +71,7 @@ async function token() {
   }
 }
 
-async function headers(extra = {}) {
+export async function headers(extra = {}) {
   return {
     apikey: CLOUD_KEY,
     Authorization: 'Bearer ' + (await token()),
@@ -132,6 +122,8 @@ async function flush() {
 const stamp = (c) => Date.parse(c && c.updated_at) || 0;
 
 let pulling = false;
+let pulledHook = async () => {};
+export const onPulled = (fn) => (pulledHook = fn);
 export async function pull() {
   if (!configured() || state.cfg.demo || pulling) return false;
   // Every table answers only his login, so without it nothing is asked and nothing is sent.
@@ -189,6 +181,12 @@ export async function pull() {
       await takeInbox();
     } catch {
       // the forms stay waiting in the cloud; the next sync takes them
+    }
+    // 6. The parts of each client file kept beside the cases (account details, Lin, documents).
+    try {
+      await pulledHook();
+    } catch {
+      // shown in the client card as "not loaded"; the next sync tries again
     }
     if (legacy) setCfg({ legacyCloudDone: true });
     setCfg({ lastSync: new Date().toISOString() });
