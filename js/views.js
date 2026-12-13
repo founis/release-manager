@@ -18,7 +18,7 @@ import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoic
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 import { income, monthIncome, marketingClients, clientDocs, incomeMonths, freshness, amountOf, isOpenDoc, hasData, missingRows, DOC_NAMES } from './income.js';
 
-export const VERSION = '4.10.1';
+export const VERSION = '4.11.0';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -338,6 +338,19 @@ function soldLine(s) {
   return sold + ` · נכנס היום <b>${money(s.income)}</b>`;
 }
 
+// "נכנס החודש" on the home screen. Once morning is connected it adds the marketing business:
+// the account-release part is what was paid in the app, the marketing part is what was billed in
+// morning this month before VAT. Both parts stay written under the total. The exempt business
+// is not added: its receipts are the same release payments the app already counts.
+function inMonthCell(d) {
+  const go = `data-act="goto" data-tab="money" data-k="month" data-v="${monthKey(today())}"`;
+  if (!hasData()) return `<button ${go}><span class="v">${money(d.inMonth)}</span><span class="k">נכנס החודש</span></button>`;
+  const mk = monthIncome(income.docs, monthKey(today())).hm;
+  const f = freshness(income.sync);
+  const upTo = f.stale && f.at ? ' (עד\u00a0' + fmtDay(f.at.slice(0, 10)) + ')' : '';
+  return `<button ${go}><span class="v">${money(d.inMonth + mk)}</span><span class="k">נכנס החודש, כולל שיווק</span><span class="d">שחרורים ${money(d.inMonth)}</span><span class="d">שיווק ${money(mk)} לפני מע״מ${upTo}</span></button>`;
+}
+
 export function todayView() {
   const d = todayData();
   const collectSum = d.collect.reduce((s, c) => s + owed(c), 0);
@@ -349,7 +362,7 @@ export function todayView() {
     ${h.go || h.goAttrs ? `<button class="go" ${h.goAttrs || `data-act="open" data-id="${h.go.id}"`}>${h.goLabel}${icon('arrow', 'xs')}</button>` : ''}
     <div class="kpis">
       <button data-act="tab" data-tab="money" class="${collectSum ? 'hot' : ''}"><span class="v">${money(d.owedAll)}</span><span class="k">${collectSum ? 'כסף בחוץ, ' + money(collectSum) + ' לגבות עכשיו' : 'כסף בחוץ'}</span></button>
-      <button data-act="goto" data-tab="money" data-k="month" data-v="${monthKey(today())}"><span class="v">${money(d.inMonth)}</span><span class="k">נכנס החודש</span></button>
+      ${inMonthCell(d)}
       <button data-act="tab" data-tab="leads" class="${lateLeads ? 'hot' : ''}"><span class="v">${d.waiting.length}</span><span class="k">מחכים לתשובה</span></button>
       <button data-act="tab" data-tab="clients"><span class="v">${d.releases.length}</span><span class="k">שחרורים קרובים</span></button>
     </div>
