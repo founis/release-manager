@@ -231,6 +231,71 @@ export function markReleased(c, day = today()) {
   addLog(c, 'החשבון שוחרר');
 }
 
+// ---------- What was sold and done, by day or by month ----------
+// A deal counts on the day the inquiry became a client (closed_at, read as an Israel day, so a deal
+// closed just after midnight on the 1st belongs to the new month). Money counts on the day it came
+// in, and only from clients (the same count as the money screen). A release counts on the day the
+// account came back; a release day that was only estimated (brought in from a sheet) is left out.
+
+const pad2 = (n) => String(n).padStart(2, '0');
+// The next month of "YYYY-MM", and the previous one.
+export const nextMonth = (m) => {
+  const [y, mo] = m.split('-').map(Number);
+  return mo === 12 ? y + 1 + '-01' : y + '-' + pad2(mo + 1);
+};
+export const prevMonth = (m) => {
+  const [y, mo] = m.split('-').map(Number);
+  return mo === 1 ? y - 1 + '-12' : y + '-' + pad2(mo - 1);
+};
+// First and last day of a month.
+export const monthRange = (m) => [m + '-01', addDays(nextMonth(m) + '-01', -1)];
+
+export const closedDay = (c) => dayOf(c.closed_at);
+
+export function periodStats(all, from, to) {
+  const inR = (d) => !!d && d >= from && d <= to;
+  const won = all.filter(isWon);
+  const deals = won.filter((c) => inR(closedDay(c))).sort((a, b) => (b.closed_at || '').localeCompare(a.closed_at || ''));
+  const pays = won
+    .flatMap((c) => (c.payments || []).filter((p) => inR(p.day)).map((p) => ({ ...p, c })))
+    .sort((a, b) => b.day.localeCompare(a.day));
+  const releases = won.filter((c) => inR(c.released_on) && !c.release_approx).sort((a, b) => b.released_on.localeCompare(a.released_on));
+  const value = deals.reduce((s, c) => s + (+c.amount || 0), 0);
+  const priced = deals.filter((c) => +c.amount > 0).length;
+  return {
+    from,
+    to,
+    deals,
+    value,
+    priced,
+    noPrice: deals.length - priced,
+    pays,
+    income: pays.reduce((s, p) => s + (+p.amount || 0), 0),
+    payers: new Set(pays.map((p) => p.c.id)).size,
+    releases,
+    // What these deals still owe today (for an old month too: it is today's balance).
+    left: deals.reduce((s, c) => s + owed(c), 0),
+  };
+}
+export const dayStats = (all, day) => periodStats(all, day, day);
+export const monthStats = (all, m) => periodStats(all, ...monthRange(m));
+
+// Clients with no day they became clients: they cannot be put in any month.
+export const undated = (all) => all.filter((c) => isWon(c) && !closedDay(c));
+
+// Every month from the first deal, payment or release up to the given month, newest first.
+export function activeMonths(all, upTo, max = 36) {
+  let first = upTo;
+  for (const c of all) {
+    if (!isWon(c)) continue;
+    const days = [closedDay(c), c.release_approx ? null : c.released_on, ...(c.payments || []).map((p) => p.day)];
+    for (const d of days) if (d && d.slice(0, 7) < first) first = d.slice(0, 7);
+  }
+  const out = [];
+  for (let k = upTo; k >= first && out.length < max; k = prevMonth(k)) out.push(k);
+  return out;
+}
+
 // ---------- The previous version of the app (until July 2026) ----------
 
 const OLD_SERVICE = {

@@ -21,6 +21,9 @@ const p = {
   calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
   unlock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/>',
   arrow: '<path d="M19 12H5M11 18l-6-6 6-6"/>',
+  // Month arrows: on a right-to-left screen the earlier month is on the right.
+  chevR: '<path d="m9 18 6-6-6-6"/>',
+  chevL: '<path d="m15 18-6-6 6-6"/>',
 };
 
 export const icon = (name, cls = '') => `<svg class="svg ${cls}" viewBox="0 0 24 24" aria-hidden="true">${p[name] || ''}</svg>`;

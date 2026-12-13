@@ -11,12 +11,13 @@ import {
   STAGES, SOURCES, CHANNELS, PROBLEMS, LOST_REASONS, DROP_REASONS, paid, owed, isOpen, isWon, inProcess, isDone,
   owedDays, owedDueDay, isDue, track, leadHeat, followupDue, needsNext, releaseFrom, paidEdit, inForms, FORM_LABEL,
   caseNo, personOf, caseState, personSizes, peopleOf, isRunning,
+  periodStats, dayStats, monthStats, monthRange, prevMonth, nextMonth, closedDay, undated, activeMonths,
 } from './model.js';
 import { products, productOf, productOptions, amounts, firstPay } from './products.js';
 import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoiceCheck, searchWords, hasApi } from './casefile.js';
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 
-export const VERSION = '4.8.3';
+export const VERSION = '4.9.0';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -328,6 +329,13 @@ function heroLine(d, collectSum) {
   return { say: 'הכל מטופל. אין משהו דחוף עכשיו.' };
 }
 
+// The line under the four numbers: what was sold and what came in today. A tap opens the numbers
+// screen on this month, with today's list on top.
+function soldLine(s) {
+  const sold = s.deals.length ? `נמכרו היום <b>${plural(s.deals.length, 'עסקה אחת', 'עסקאות')}</b> בשווי <b>${money(s.value)}</b>` : 'היום עוד לא נסגרה עסקה';
+  return sold + ` · נכנס היום <b>${money(s.income)}</b>`;
+}
+
 export function todayView() {
   const d = todayData();
   const collectSum = d.collect.reduce((s, c) => s + owed(c), 0);
@@ -343,6 +351,7 @@ export function todayView() {
       <button data-act="tab" data-tab="leads" class="${lateLeads ? 'hot' : ''}"><span class="v">${d.waiting.length}</span><span class="k">מחכים לתשובה</span></button>
       <button data-act="tab" data-tab="clients"><span class="v">${d.releases.length}</span><span class="k">שחרורים קרובים</span></button>
     </div>
+    <button class="sold" data-act="goto" data-tab="numbers" data-k="numbers" data-v="${monthKey(today())}">${icon('chart', 'xs')}<span>${soldLine(todaySales(visible()))}</span>${icon('arrow', 'xs')}</button>
   </section>`;
 
   const people =
@@ -594,7 +603,7 @@ export function moneyView(sel) {
   // The month he picked (this month unless he chose another one).
   const months = payMonths(pays, won);
   const cur = months[0];
-  // A month picked from the monthly bars may be older than the list: it is added, not ignored.
+  // A month picked on the numbers screen may be older than the list: it is added, not ignored.
   if (/^\d{4}-\d{2}$/.test(sel || '') && sel < cur && !months.includes(sel)) months.push(sel);
   const m = months.includes(sel) ? sel : cur;
   const inMonth = pays.filter((p) => monthKey(p.day) === m).sort((a, b) => b.day.localeCompare(a.day));
@@ -680,16 +689,97 @@ export function moneyView(sel) {
 }
 
 // ---------- מספרים ----------
+// First what was sold and done: today, and a month he moves through with the arrows (this month
+// unless he picked another), or the last 90 days / everything. Then the inquiries of that period.
 
-function periodRange(period) {
+const monthFull = (m) => monthName(m) + ' ' + m.slice(0, 4);
+
+// The period: a month "YYYY-MM", '90' or 'all'. The old 'month' and 'prev' still mean this month
+// and last month. A month after this one is shown as this month.
+function periodOf(period) {
   const t = today();
-  if (period === 'month') return [monthKey(t) + '-01', t, 'החודש'];
-  if (period === 'prev') {
-    const end = addDays(monthKey(t) + '-01', -1);
-    return [monthKey(end) + '-01', end, 'חודש שעבר'];
-  }
-  if (period === '90') return [addDays(t, -89), t, '90 הימים האחרונים'];
-  return ['2000-01-01', t, 'מההתחלה'];
+  const cur = monthKey(t);
+  if (period === '90') return { cur, from: addDays(t, -89), to: t, label: '90 הימים האחרונים', inLabel: 'ב־90 הימים האחרונים' };
+  if (period === 'all') return { cur, from: '2000-01-01', to: t, label: 'מההתחלה', inLabel: 'מההתחלה' };
+  let m = period === 'prev' ? prevMonth(cur) : /^\d{4}-\d{2}$/.test(period || '') ? period : cur;
+  if (m > cur) m = cur;
+  const [from, to] = monthRange(m);
+  return { cur, m, from, to, label: m === cur ? 'החודש' : monthLabel(m), inLabel: m === cur ? 'בחודש הזה' : 'ב' + monthLabel(m) };
+}
+
+// One row of chips: the month with an arrow on each side, then "90 יום" and "הכל".
+// On a right-to-left screen the earlier month is on the right.
+function periodPicker(p) {
+  const m = p.m || p.cur;
+  const prev = prevMonth(m);
+  const next = p.m && p.m < p.cur ? nextMonth(p.m) : null;
+  const chip = (v, label, on) =>
+    `<button class="${on ? 'on' : ''}" data-act="filter" data-k="numbers" data-v="${v}" aria-pressed="${on}">${label}</button>`;
+  return `<div class="seg pnav" role="group" aria-label="בחירת תקופה">
+    <button class="arr" data-act="filter" data-k="numbers" data-v="${prev}" aria-label="החודש הקודם: ${monthFull(prev)}">${icon('chevR', 'sm')}</button>
+    ${chip(m, p.m ? (p.m === p.cur ? 'החודש · ' + monthName(m) : monthFull(m)) : 'החודש', !!p.m)}
+    <button class="arr" ${next ? `data-act="filter" data-k="numbers" data-v="${next}" aria-label="החודש הבא: ${monthFull(next)}"` : 'disabled aria-label="אין חודש הבא"'}>${icon('chevL', 'sm')}</button>
+    ${chip('90', '90 יום', !p.m && p.from !== '2000-01-01')}${chip('all', 'הכל', !p.m && p.from === '2000-01-01')}
+  </div>`;
+}
+
+// A deal in a list: what it was, its price, and what is still owed on it today.
+function dealRow(c, metaText) {
+  const price = +c.amount || 0;
+  const o = owed(c);
+  const end = !(price > 0)
+    ? '<span class="tag amber">חסר מחיר</span>'
+    : `<div class="big">${money(price)}</div><div class="small ${o > 0 ? (isDue(c) ? 'late-tx' : '') : 'ok-tx'}">${o > 0 ? 'נשאר ' + money(o) : 'שולם הכל'}</div>`;
+  return `<div class="row" role="button" tabindex="0" data-act="open" data-id="${c.id}">
+    ${avatar(c)}<div class="main">${nameLine(c)}<div class="m">${meta(c.problem, metaText)}</div></div>
+    <div class="end">${end}</div></div>`;
+}
+const payRow = (p) => `<div class="row" role="button" tabindex="0" data-act="open" data-id="${p.c.id}">
+    ${avatar(p.c)}<div class="main">${nameLine(p.c)}<div class="m">${meta('תשלום', p.note)}</div></div>
+    <div class="end big ok-tx">${money(p.amount)}</div></div>`;
+const releaseRow = (c, metaText) => `<div class="row" role="button" tabindex="0" data-act="open" data-id="${c.id}">
+    ${avatar(c)}<div class="main">${nameLine(c)}<div class="m">${meta(c.problem, metaText)}</div></div>
+    <div class="end"><span class="tag green">שוחרר</span></div></div>`;
+
+// Today: the deals closed today, the money that came in today and the accounts released today.
+export function todaySales(all = visible()) {
+  return dayStats(all, today());
+}
+function todayCard(all) {
+  const s = todaySales(all);
+  const ids = new Set(s.deals.map((c) => c.id));
+  const rows = [
+    ...s.deals.map((c) => dealRow(c, 'עסקה חדשה')),
+    ...s.pays.filter((p) => !ids.has(p.c.id)).map(payRow),
+    ...s.releases.map((c) => releaseRow(c, 'החשבון חזר')),
+  ];
+  return `<section class="sec">${secHead('היום, ' + esc(fmtDay(today(), true)), ['today', 'green'])}
+    <div class="band b3">
+      <div class="cell"><div class="v">${s.deals.length}</div><div class="k">${s.deals.length === 1 ? 'עסקה נסגרה' : 'עסקאות נסגרו'}</div>${s.deals.length ? `<div class="d">בשווי ${money(s.value)}</div>` : ''}</div>
+      <div class="cell"><div class="v">${money(s.income)}</div><div class="k">נכנס היום</div>${s.pays.length ? `<div class="d">${plural(s.pays.length, 'תשלום אחד', 'תשלומים')}</div>` : ''}</div>
+      <div class="cell"><div class="v">${s.releases.length}</div><div class="k">${s.releases.length === 1 ? 'חשבון שוחרר' : 'חשבונות שוחררו'}</div></div>
+    </div>
+    ${rows.length ? `<div class="list mt">${rows.join('')}</div>` : '<p class="note">היום עוד לא נסגרה עסקה ולא נרשם תשלום.</p>'}
+  </section>`;
+}
+
+// What was sold and done in the period, as one strip of six numbers.
+function salesBand(p, s) {
+  const prevS = p.m ? monthStats(visible(), prevMonth(p.m)) : null;
+  const prevName = p.m ? monthLabel(prevMonth(p.m)) : '';
+  const avg = s.priced ? money(s.value / s.priced) : '—';
+  // In a month, the money cell opens that month's payments on the money screen.
+  const income = `<div class="v">${money(s.income)}</div><div class="k">נכנס לקופה</div><div class="d">${
+    prevS ? 'ב' + prevName + ': ' + money(prevS.income) : plural(s.pays.length, 'תשלום אחד', 'תשלומים')
+  }</div>`;
+  return `<div class="band">
+    <div class="cell"><div class="v">${s.deals.length}</div><div class="k">${s.deals.length === 1 ? 'עסקה נסגרה' : 'עסקאות נסגרו'}</div>${prevS ? `<div class="d">ב${prevName}: ${prevS.deals.length}</div>` : ''}</div>
+    <div class="cell"><div class="v">${money(s.value)}</div><div class="k">שווי העסקאות</div>${s.noPrice ? `<div class="d">${plural(s.noPrice, 'עסקה אחת בלי מחיר', 'עסקאות בלי מחיר')}</div>` : ''}</div>
+    ${p.m ? `<button class="cell" data-act="goto" data-tab="money" data-k="month" data-v="${p.m}" aria-label="התשלומים של ${monthFull(p.m)}">${income}</button>` : `<div class="cell">${income}</div>`}
+    <div class="cell"><div class="v ${s.deals.some(isDue) ? 'late-tx' : ''}">${money(s.left)}</div><div class="k">נשאר לגבות מהן</div><div class="d">נכון להיום${s.deals.some(isDue) ? ', חלק לגבות עכשיו' : ''}</div></div>
+    <div class="cell"><div class="v">${s.releases.length}</div><div class="k">${s.releases.length === 1 ? 'חשבון שוחרר' : 'חשבונות שוחררו'}</div></div>
+    <div class="cell"><div class="v">${avg}</div><div class="k">עסקה ממוצעת</div></div>
+  </div>`;
 }
 
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
@@ -703,9 +793,11 @@ function median(arr) {
 const fmtMinutes = (m) => (m === null ? '—' : m < 60 ? Math.round(m) + ' דק׳' : m < 1440 ? (m / 60).toFixed(1).replace('.0', '') + ' שעות' : (m / 1440).toFixed(1).replace('.0', '') + ' ימים');
 
 export function numbersView(period) {
-  const [from, to, label] = periodRange(period);
+  const p = periodOf(period);
+  const { from, to } = p;
   const inRange = (day) => day && day >= from && day <= to;
   const all = visible();
+  const s = periodStats(all, from, to);
   // Leads that came in during the period, and what became of them.
   const cohort = all.filter((c) => inRange(dayOf(c.entered_at)) && !c.legacy);
   const contacted = cohort.filter((c) => c.first_contact_at);
@@ -713,29 +805,17 @@ export function numbersView(period) {
   const formC = cohort.filter((c) => c.form_at || isWon(c));
   const wonC = cohort.filter(isWon);
   const lostC = cohort.filter((c) => c.stage === 'lost');
-  const closedIn = all.filter((c) => isWon(c) && inRange(dayOf(c.closed_at)));
-  const income = all.flatMap((c) => c.payments || []).filter((p) => inRange(p.day)).reduce((s, p) => s + p.amount, 0);
-  const dealValue = closedIn.reduce((s, c) => s + (+c.amount || 0), 0);
-  // Deals whose price was never written down would drag the average toward zero.
-  const priced = closedIn.filter((c) => +c.amount > 0);
   const response = median(contacted.map((c) => minutesSince(c.entered_at, new Date(c.first_contact_at).getTime())));
-  // A release date that was only estimated (e.g. brought in from a sheet) is left out.
-  const releasedIn = all.filter((c) => c.released_on && inRange(c.released_on) && !c.release_approx);
   // Clients brought in from a sheet of closed deals only: real deals, but not leads.
   const importedIn = all.filter((c) => c.imported_from && inRange(dayOf(c.entered_at)));
-  const toRelease = median(releasedIn.map((c) => daysBetween(c.blocked_on || dayOf(c.closed_at), c.released_on)).filter((n) => n >= 0));
+  const toRelease = median(s.releases.map((c) => daysBetween(c.blocked_on || closedDay(c), c.released_on)).filter((n) => n >= 0));
+  const noDay = undated(all).length;
 
-  const seg = [['month', 'החודש'], ['prev', 'חודש שעבר'], ['90', '90 יום'], ['all', 'הכל']]
-    .map(([k, l]) => `<button class="${period === k ? 'on' : ''}" data-act="filter" data-k="numbers" data-v="${k}">${l}</button>`)
-    .join('');
-
-  const stats = `<div class="band">
+  const leadsBand = `<div class="band b4">
     <div class="cell"><div class="v">${cohort.length}</div><div class="k">פניות נכנסו</div></div>
-    <div class="cell"><div class="v">${cohort.length ? pct(wonC.length, cohort.length) + '%' : '—'}</div><div class="k">הפכו ללקוחות</div><div class="d">${cohort.length || !closedIn.length ? plural(wonC.length, 'לקוח אחד', 'לקוחות') : plural(closedIn.length, 'לקוח חדש אחד', 'לקוחות חדשים')}</div></div>
-    <div class="cell"><div class="v">${money(income)}</div><div class="k">נכנס לקופה</div><div class="d">שווי העסקאות החדשות: ${money(dealValue)}</div></div>
-    <div class="cell"><div class="v">${priced.length ? money(dealValue / priced.length) : '—'}</div><div class="k">עסקה ממוצעת</div>${priced.length < closedIn.length ? `<div class="d">${plural(closedIn.length - priced.length, 'עסקה אחת בלי מחיר', 'עסקאות בלי מחיר')}</div>` : ''}</div>
+    <div class="cell"><div class="v">${cohort.length ? pct(wonC.length, cohort.length) + '%' : '—'}</div><div class="k">הפכו ללקוחות</div><div class="d">${plural(wonC.length, 'לקוח אחד', 'לקוחות')}</div></div>
     <div class="cell"><div class="v">${fmtMinutes(response)}</div><div class="k">זמן תגובה (חציון)</div><div class="d">מהפנייה ועד שיצרת קשר</div></div>
-    <div class="cell"><div class="v">${toRelease === null ? '—' : Math.round(toRelease) + ' ימים'}</div><div class="k">עד שחרור (חציון)</div><div class="d">${plural(releasedIn.length, 'שחרור אחד', 'שחרורים')}</div></div>
+    <div class="cell"><div class="v">${toRelease === null ? '—' : Math.round(toRelease) + ' ימים'}</div><div class="k">עד שחרור (חציון)</div><div class="d">מהחסימה ועד שהחשבון חזר</div></div>
   </div>`;
 
   const step = (lbl, n) => `<div class="fstep"><div class="lbl"><span>${lbl}</span><b>${n}${cohort.length ? ' (' + pct(n, cohort.length) + '%)' : ''}</b></div><div class="fbar"><i style="width:${pct(n, cohort.length)}%"></i></div></div>`;
@@ -744,14 +824,26 @@ export function numbersView(period) {
         ${step('נכנסו', cohort.length)}${step('דיברת איתם', contacted.length)}${step('קיבלו הצעת מחיר', quoted.length)}${step('מילאו טופס', formC.length)}${step('הפכו ללקוחות', wonC.length)}
       </div>${lostC.length ? `<p class="note">${plural(lostC.length, 'פנייה אחת לא נסגרה', 'פניות לא נסגרו')}: ${reasonSummary(lostC)}</p>` : ''}</section>`
     : importedIn.length
-      ? `<div class="sec list empty"><b>לא נרשמו פניות באפליקציה ב${label}</b>${plural(importedIn.length, 'לקוח אחד נכנס', 'לקוחות נכנסו')} מהטבלה "${esc(importedIn[0].imported_from)}". בטבלה יש רק מי שכבר הפך ללקוח, ולכן אין כאן אחוז סגירה או זמן תגובה.</div>`
-      : `<div class="sec list empty"><b>אין פניות ב${label}</b>כשתרשום פניות, תראה כאן כמה הפכו ללקוחות ומאיפה הן הגיעו.</div>`;
+      ? `<div class="sec list empty"><b>לא נרשמו פניות באפליקציה ${p.inLabel}</b>${plural(importedIn.length, 'לקוח אחד נכנס', 'לקוחות נכנסו')} מהטבלה "${esc(importedIn[0].imported_from)}". בטבלה יש רק מי שכבר הפך ללקוח, ולכן אין כאן אחוז סגירה או זמן תגובה.</div>`
+      : `<div class="sec list empty"><b>אין פניות ${p.inLabel}</b>כשתרשום פניות, תראה כאן כמה הפכו ללקוחות ומאיפה הן הגיעו.</div>`;
+
+  // The deals of the period, newest first, and the accounts released in it.
+  const dealsTitle = (p.m ? (p.m === p.cur ? 'העסקאות של החודש' : 'העסקאות של ' + monthLabel(p.m)) : 'העסקאות ' + p.inLabel) + (s.value ? ' · ' + money(s.value) : '');
+  const deals = s.deals.length
+    ? section(dealsTitle, s.deals.map((c) => dealRow(c, 'נסגרה ' + fmtDay(closedDay(c)))), '', ['coin', 'green'])
+    : `<div class="sec list empty"><b>לא נסגרו עסקאות ${p.inLabel}</b>עסקה נספרת ביום שבו הפנייה הפכה ללקוח.</div>`;
+  const released = section('שוחררו ' + p.inLabel, s.releases.map((c) => releaseRow(c, fmtDay(c.released_on))), '', ['unlock', 'green']);
 
   return (
-    header('מספרים', label) +
-    `<div class="seg">${seg}</div>` +
-    stats +
-    cols(funnel + incomeBars(all), breakdown('לפי מקור', cohort, 'source', SOURCES, ['people', 'blue']) + breakdown('לפי סוג בעיה', cohort, 'problem', PROBLEMS, ['unlock', 'blue']))
+    header('מספרים', p.m ? monthFull(p.m) + ' · מה נמכר ומה בוצע' : p.label) +
+    periodPicker(p) +
+    (p.m === p.cur ? todayCard(all) : '') +
+    `<section class="sec">${secHead('מה נמכר ' + p.inLabel, ['coin', 'green'])}${salesBand(p, s)}${
+      noDay ? `<p class="note">${noDay === 1 ? 'ללקוח אחד אין תאריך שבו הפך ללקוח, ולכן הוא לא נספר באף חודש.' : 'ל־' + noDay + ' לקוחות אין תאריך שבו הפכו ללקוחות, ולכן הם לא נספרים באף חודש.'}</p>` : ''
+    }</section>` +
+    cols(deals + released, monthsTable(all, p.m)) +
+    `<section class="sec">${secHead('פניות ' + p.inLabel, ['inbox', 'blue'])}${leadsBand}</section>` +
+    cols(funnel, breakdown('לפי מקור', cohort, 'source', SOURCES, ['people', 'blue']) + breakdown('לפי סוג בעיה', cohort, 'problem', PROBLEMS, ['unlock', 'blue']))
   );
 }
 
@@ -787,21 +879,18 @@ function breakdown(title, cohort, key, order, ic) {
     <thead><tr><th></th><th class="n">פניות</th><th class="n">לקוחות</th><th class="n">אחוז</th><th class="n">שווי</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 
-function incomeBars(all) {
-  const months = [];
-  let k = monthKey(today());
-  for (let i = 0; i < 6; i++) {
-    months.unshift(k);
-    k = monthKey(addDays(k + '-01', -1));
-  }
-  const sums = Object.fromEntries(months.map((m) => [m, 0]));
-  for (const c of all) for (const p of c.payments || []) if (sums[monthKey(p.day)] !== undefined) sums[monthKey(p.day)] += p.amount;
-  const max = Math.max(1, ...Object.values(sums));
+// Every month since the first deal, newest first: deals, their value, the money that came in and
+// the releases. A tap on a month shows it at the top.
+function monthsTable(all, sel) {
   const cur = monthKey(today());
-  const bars = months
-    .map((m) => `<div class="b ${m === cur ? 'cur' : ''}" role="button" tabindex="0" data-act="goto" data-tab="money" data-k="month" data-v="${m}" aria-label="התשלומים של ${monthName(m)}"><em>${sums[m] ? Math.round(sums[m] / 100) / 10 + 'K' : ''}</em><i style="height:${Math.round((sums[m] / max) * 100)}%"></i><span>${monthName(m)}</span></div>`)
-    .join('');
-  return `<section class="sec">${secHead('הכנסות לפי חודש', ['coin', 'green'])}<div class="list"><div class="bars">${bars}</div><p class="note" style="margin:8px 14px 12px">לפי יום התשלום, באלפי שקלים. לחיצה על חודש מראה את התשלומים שלו.</p></div></section>`;
+  const rows = activeMonths(all, cur, 24).map((m) => {
+    const s = monthStats(all, m);
+    return `<tr class="${m === sel ? 'on' : ''}" role="button" tabindex="0" data-act="goto" data-tab="numbers" data-k="numbers" data-v="${m}" aria-label="להציג את ${monthFull(m)}">
+      <td>${m === cur ? 'החודש' : monthLabel(m)}</td><td class="n">${s.deals.length}</td><td class="n">${money(s.value)}</td><td class="n">${money(s.income)}</td><td class="n">${s.releases.length}</td></tr>`;
+  });
+  return `<section class="sec">${secHead('לפי חודשים', ['calendar', 'blue'])}<div class="list"><table class="t months">
+    <thead><tr><th></th><th class="n">עסקאות</th><th class="n">שווי</th><th class="n">נכנס</th><th class="n">שוחררו</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
+    <p class="note">שווי = מחירי העסקאות שנסגרו בחודש. נכנס = הכסף ששולם בחודש, גם על עסקאות מחודשים קודמים. לחיצה על חודש מציגה אותו למעלה.</p></section>`;
 }
 
 // ---------- Header ----------

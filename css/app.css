@@ -291,6 +291,32 @@ table.t td.n, table.t th.n { text-align: left; }
 @media (hover: hover) { .bars .b[data-act]:hover i { filter: brightness(.9); } }
 .note { font-size: 12.5px; color: var(--muted); margin: 8px 4px 0; }
 
+/* What was sold: today's line under the four numbers, the month arrows, the months table */
+.hero .sold {
+  display: flex; align-items: center; gap: 8px; width: calc(100% + 36px); margin: 0 -18px; padding: 12px 16px 14px;
+  border-top: 1px solid rgba(255, 255, 255, .1); color: rgba(255, 255, 255, .75); font-size: 13.5px; text-align: right; line-height: 1.35;
+}
+.hero .sold span { flex: 1; min-width: 0; }
+.hero .sold b { color: #fff; font-weight: 600; }
+.hero .sold:active { background: rgba(255, 255, 255, .05); }
+.sec > .band { margin-top: 0; }
+.band.b3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.band.b3 .cell { padding: 12px 12px; }
+.band.b3 .v { font-size: 21px; }
+.band button.cell { display: block; width: 100%; text-align: right; font: inherit; color: inherit; cursor: pointer; }
+.band button.cell .d { color: var(--signal); }
+.list.mt { margin-top: 10px; }
+.seg.pnav { align-items: center; }
+.seg.pnav .arr { padding: 6px 9px; line-height: 0; color: var(--ink); }
+.seg.pnav .arr[disabled] { opacity: .35; cursor: default; }
+table.t.months th, table.t.months td { padding-left: 8px; padding-right: 8px; white-space: nowrap; }
+table.t.months th:first-child, table.t.months td:first-child { padding-right: 14px; }
+table.t.months th:last-child, table.t.months td:last-child { padding-left: 14px; }
+table.t.months tbody tr { cursor: pointer; }
+table.t.months tbody tr.on td { background: var(--signal-bg); color: var(--signal-ink); font-weight: 600; }
+@media (hover: hover) { table.t.months tbody tr:hover td { background: var(--paper); } table.t.months tbody tr.on:hover td { background: var(--signal-bg); } }
+@media (max-width: 380px) { .band.b3 .v { font-size: 18px; } table.t.months { font-size: 13px; } }
+
 /* ---------- Sheet (full card for one case, forms) ---------- */
 .sheet-back { position: fixed; inset: 0; z-index: 20; background: rgba(12, 26, 44, .38); opacity: 0; pointer-events: none; transition: opacity .2s; }
 .sheet-back.open { opacity: 1; pointer-events: auto; }
@@ -432,6 +458,7 @@ body.gated .fab, body.gated .nav { display: none; }
 @media (min-width: 640px) {
   .top h1 { font-size: 30px; }
   .hero { padding: 22px 24px 0; }
+  .hero .sold { width: calc(100% + 48px); margin: 0 -24px; padding: 13px 24px 15px; font-size: 14px; }
   .hero .say { font-size: 24px; }
   .kpis { margin: 20px -24px 0; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .kpis button { padding: 14px 24px 17px; }
@@ -478,6 +505,7 @@ body.gated .fab, body.gated .nav { display: none; }
 
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 28px; align-items: start; }
   .band { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .band.b4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .band .cell { padding: 18px 22px; }
   .band .v { font-size: 28px; }
   .tally button { padding: 14px 18px 16px; }
