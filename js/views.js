@@ -18,7 +18,7 @@ import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoic
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 import { income, monthIncome, marketingClients, clientDocs, incomeMonths, freshness, amountOf, isOpenDoc, hasData, missingRows, DOC_NAMES } from './income.js';
 
-export const VERSION = '4.11.0';
+export const VERSION = '4.12.0';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -957,15 +957,32 @@ function bizRow(c, inLabel) {
     <div class="end">${end}${c.open > 0 ? `<span class="tag amber">פתוח ${money(c.open)}</span>` : ''}</div></div>`;
 }
 
+// The account-release money of a month: the payments recorded in the app (the same count as
+// "נכנס החודש" and the money screen). The exempt business receipts in morning are the same money
+// and are often issued late or not at all, so they are not used for the total.
+function appPaidIn(m) {
+  return visible()
+    .filter(isWon)
+    .flatMap((c) => c.payments || [])
+    .filter((p) => p.day && monthKey(p.day) === m)
+    .reduce((s, p) => s + (+p.amount || 0), 0);
+}
+// Both businesses of a month: marketing from morning (before VAT), releases from the app.
+function allIncome(m) {
+  const hm = monthIncome(income.docs, m).hm;
+  const rel = appPaidIn(m);
+  return { hm, rel, total: hm + rel };
+}
+
 function bizMonthsTable(docs, sel, cur) {
   const ms = incomeMonths(docs, cur, 24);
   const rows = ms.map((m) => {
-    const s = monthIncome(docs, m);
+    const s = allIncome(m);
     return `<tr class="${m === sel ? 'on' : ''}" role="button" tabindex="0" data-act="goto" data-tab="biz" data-k="biz" data-v="${m}" aria-label="להציג את ${monthFull(m)}">
-      <td>${m === cur ? 'החודש' : monthLabel(m)}</td><td class="n">${money(s.hm)}</td><td class="n">${money(s.sf)}</td><td class="n"><b>${money(s.total)}</b></td></tr>`;
+      <td>${m === cur ? 'החודש' : monthLabel(m)}</td><td class="n">${money(s.hm)}</td><td class="n">${money(s.rel)}</td><td class="n"><b>${money(s.total)}</b></td></tr>`;
   });
   const y = cur.slice(0, 4);
-  const ytd = ms.filter((m) => m.startsWith(y)).reduce((a, m) => a + monthIncome(docs, m).total, 0);
+  const ytd = ms.filter((m) => m.startsWith(y)).reduce((a, m) => a + allIncome(m).total, 0);
   return `<section class="sec">${secHead('לפי חודשים', ['calendar', 'blue'])}<div class="list"><table class="t months">
     <thead><tr><th></th><th class="n">שיווק</th><th class="n">שחרורים</th><th class="n">סה״כ</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
     <p class="note">מתחילת ${y}: <b>${money(ytd)}</b> לפני מע״מ. לחיצה על חודש מציגה אותו למעלה.</p></section>`;
@@ -984,9 +1001,9 @@ export function bizView(v, f = 'month') {
     return head + `<section class="sec"><div class="empty"><b>עוד אין כאן נתונים</b>${msg}</div></section>`;
   }
   const docs = income.docs;
-  const s = monthIncome(docs, m);
+  const s = allIncome(m);
   const pm = prevMonth(m);
-  const p = monthIncome(docs, pm);
+  const p = allIncome(pm);
   const inLabel = m === cur ? 'החודש' : 'ב' + monthName(m);
   const all = marketingClients(docs, m);
   const paidList = all.filter((c) => c.month !== 0);
@@ -997,10 +1014,10 @@ export function bizView(v, f = 'month') {
   const band = `<div class="band b4">
       <div class="cell"><div class="v">${money(s.total)}</div><div class="k">הכנסתי ${inLabel}, לפני מע״מ</div>${was(p.total)}</div>
       <div class="cell"><div class="v">${money(s.hm)}</div><div class="k">מזה שיווק</div>${was(p.hm)}</div>
-      <div class="cell"><div class="v">${money(s.sf)}</div><div class="k">מזה שחרור חשבונות</div>${was(p.sf)}</div>
+      <div class="cell"><div class="v">${money(s.rel)}</div><div class="k">מזה שחרורים</div>${was(p.rel)}</div>
       <div class="cell"><div class="v">${paidList.length}</div><div class="k">${paidList.length === 1 ? 'לקוח שיווק חויב' : 'לקוחות שיווק חויבו'}</div>${openSum ? `<div class="d">פתוח לתשלום: ${money(openSum)}</div>` : ''}</div>
     </div>
-    <p class="note">לפי מורנינג, לפי תאריך החשבונית, כולל חשבוניות שעוד לא שולמו. ${freshText()}. הסכום כבר כולל את התשלומים על שחרורי חשבונות, ולכן לא מחברים אותו עם "נכנס לקופה" במסך כסף.</p>`;
+    <p class="note">שיווק: לפי מורנינג, לפני מע״מ, לפי תאריך החשבונית, כולל חשבוניות שעוד לא שולמו. ${freshText()}. שחרורים: התשלומים שרשמת באפליקציה, כמו "נכנס החודש".</p>`;
   const empty = { month: 'אף לקוח שיווק לא חויב ' + inLabel, all: 'אין לקוחות שיווק בשנה האחרונה', owe: 'אין חשבוניות פתוחות' }[f] || '';
   const listSec = `<section class="sec">${secHead('לקוחות השיווק', ['briefcase', 'green'])}
     ${tally('bizf', [['month', 'חויבו ' + inLabel, paidList.length], ['all', 'כל הלקוחות', all.length], ['owe', 'חשבונית פתוחה', oweList.length, oweList.length > 0]], f).replace('class="tally"', 'class="tally t3"')}
@@ -1038,9 +1055,9 @@ export function bizClientSheet(key) {
 // On the numbers screen: one line with the whole month of all businesses, opening the full view.
 function bizStrip(m) {
   if (!hasData()) return '';
-  const s = monthIncome(income.docs, m);
+  const s = allIncome(m);
   const inLabel = m === monthKey(today()) ? 'החודש' : 'ב' + monthName(m);
-  return `<button class="strip" data-act="goto" data-tab="biz" data-k="biz" data-v="${m}">${icon('briefcase', 'xs')}<span>הכנסתי ${inLabel} מכל העסקים: <b>${money(s.total)}</b> לפני מע״מ, לפי מורנינג</span>${icon('arrow', 'xs')}</button>`;
+  return `<button class="strip" data-act="goto" data-tab="biz" data-k="biz" data-v="${m}">${icon('briefcase', 'xs')}<span>הכנסתי ${inLabel} מכל העסקים: <b>${money(s.total)}</b> לפני מע״מ (שיווק ושחרורים)</span>${icon('arrow', 'xs')}</button>`;
 }
 
 // ---------- Header ----------
