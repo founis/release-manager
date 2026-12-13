@@ -18,7 +18,7 @@ import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoic
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 import { income, monthIncome, marketingClients, clientDocs, incomeMonths, freshness, amountOf, isOpenDoc, hasData, missingRows, DOC_NAMES } from './income.js';
 
-export const VERSION = '4.10.0';
+export const VERSION = '4.10.1';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -32,6 +32,7 @@ const TONE = {
   'פייסבוק': 'fb',
   'אינסטגרם': 'ig',
   'עמוד עסקי': 'biz',
+  'אימות עסק': 'biz',
   'גוגל / ג׳ימייל': 'g',
 };
 function avatar(c) {

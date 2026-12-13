@@ -5,6 +5,8 @@ import { normPhone } from './util.js';
 const PHONE = /(?:\+?972[\s\-]?|0)(?:5\d|[2-489]|7\d)[\s\-]?\d{3}[\s\-]?\d{4}/;
 
 const PROBLEM_RULES = [
+  // Meta business verification (its own Google form): before the Facebook rule, its text says פייסבוק too.
+  [/אימות\s+(ה)?עסק|business\s+verification/i, 'אימות עסק'],
   [/(וואטסא?פ|ווטסאפ|וטסאפ|whatsapp|וצאפ).{0,40}(פרצ|נפרץ|השתלט|גנב|פריצ)|(פרצ|נפרץ|השתלט|פריצ).{0,40}(וואטסא?פ|ווטסאפ|whatsapp)/i, 'וואטסאפ נפרץ'],
   [/(וואטסא?פ|ווטסאפ|וטסאפ|whatsapp|וצאפ).{0,40}(חסו?ם|נחסם|חסימ|banned|נעול)|(חסו?ם|נחסם|חסימ|נעול).{0,40}(וואטסא?פ|ווטסאפ|whatsapp)/i, 'וואטסאפ נחסם'],
   [/(עמוד|דף)\s+ה?עסקי|(עמוד|דף)\s+(הפייסבוק\s+)?של\s+העסק|business page/i, 'עמוד עסקי'],

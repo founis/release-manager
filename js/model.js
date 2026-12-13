@@ -11,7 +11,7 @@ export const OPEN_STAGES = ['new', 'talking', 'quoted'];
 // Problem types are finer than the sheet's dropdown and are mapped when filling it.
 export const SOURCES = ['גוגל', 'פייסבוק / אינסטגרם', 'טיקטוק', 'אתר – לא ממומן', 'המלצה', 'לקוח חוזר', 'לא יודע'];
 export const CHANNELS = ['וואטסאפ', 'שיחה', 'טופס באתר', 'אחר'];
-export const PROBLEMS = ['וואטסאפ נחסם', 'וואטסאפ נפרץ', 'פייסבוק', 'אינסטגרם', 'עמוד עסקי', 'גוגל / ג׳ימייל', 'אחר'];
+export const PROBLEMS = ['וואטסאפ נחסם', 'וואטסאפ נפרץ', 'פייסבוק', 'אינסטגרם', 'עמוד עסקי', 'אימות עסק', 'גוגל / ג׳ימייל', 'אחר'];
 export const LOST_REASONS = ['יקר לו', 'לא ענה', 'הסתדר לבד', 'הלך למתחרה', 'לא רלוונטי', 'אחר'];
 // Reasons to really delete an inquiry. Anything else is "לא נסגר", which keeps it in the numbers.
 export const DROP_REASONS = ['ספאם או פרסומת', 'כפול, כבר קיים', 'טעות או בדיקה'];
