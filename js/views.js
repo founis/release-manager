@@ -16,8 +16,9 @@ import {
 import { products, productOf, productOptions, amounts, firstPay } from './products.js';
 import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoiceCheck, searchWords, hasApi } from './casefile.js';
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
+import { income, monthIncome, marketingClients, clientDocs, incomeMonths, freshness, amountOf, isOpenDoc, hasData, missingRows, DOC_NAMES } from './income.js';
 
-export const VERSION = '4.9.0';
+export const VERSION = '4.10.0';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -837,6 +838,7 @@ export function numbersView(period) {
   return (
     header('מספרים', p.m ? monthFull(p.m) + ' · מה נמכר ומה בוצע' : p.label) +
     periodPicker(p) +
+    (p.m ? bizStrip(p.m) : '') +
     (p.m === p.cur ? todayCard(all) : '') +
     `<section class="sec">${secHead('מה נמכר ' + p.inLabel, ['coin', 'green'])}${salesBand(p, s)}${
       noDay ? `<p class="note">${noDay === 1 ? 'ללקוח אחד אין תאריך שבו הפך ללקוח, ולכן הוא לא נספר באף חודש.' : 'ל־' + noDay + ' לקוחות אין תאריך שבו הפכו ללקוחות, ולכן הם לא נספרים באף חודש.'}</p>` : ''
@@ -891,6 +893,140 @@ function monthsTable(all, sel) {
   return `<section class="sec">${secHead('לפי חודשים', ['calendar', 'blue'])}<div class="list"><table class="t months">
     <thead><tr><th></th><th class="n">עסקאות</th><th class="n">שווי</th><th class="n">נכנס</th><th class="n">שוחררו</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
     <p class="note">שווי = מחירי העסקאות שנסגרו בחודש. נכנס = הכסף ששולם בחודש, גם על עסקאות מחודשים קודמים. לחיצה על חודש מציגה אותו למעלה.</p></section>`;
+}
+
+// ---------- שיווק: כמה הכנסתי מכל העסקים ----------
+// What came in from both businesses in a month, as the accounting app (morning) has it, and the
+// marketing clients behind it. Read only: the numbers come from morning and nothing here changes them.
+
+function bizMonthOf(v) {
+  const cur = monthKey(today());
+  const m = /^\d{4}-\d{2}$/.test(v || '') ? v : cur;
+  return m > cur ? cur : m;
+}
+
+function bizPicker(m, cur) {
+  const prev = prevMonth(m);
+  const next = m < cur ? nextMonth(m) : null;
+  return `<div class="seg pnav" role="group" aria-label="בחירת חודש">
+    <button class="arr" data-act="filter" data-k="biz" data-v="${prev}" aria-label="החודש הקודם: ${monthFull(prev)}">${icon('chevR', 'sm')}</button>
+    <button class="on" data-act="filter" data-k="biz" data-v="${m}" aria-pressed="true">${m === cur ? 'החודש · ' + monthName(m) : monthFull(m)}</button>
+    <button class="arr" ${next ? `data-act="filter" data-k="biz" data-v="${next}" aria-label="החודש הבא: ${monthFull(next)}"` : 'disabled aria-label="אין חודש הבא"'}>${icon('chevL', 'sm')}</button>
+    ${m !== cur ? `<button data-act="filter" data-k="biz" data-v="${cur}">חזרה לחודש הזה</button>` : ''}
+  </div>`;
+}
+
+// When the numbers were last copied from morning. Past two days it says so in red.
+function freshText() {
+  const f = freshness(income.sync);
+  const miss = missingRows();
+  const lost = miss ? ` <span class="late-tx">${miss === 1 ? 'מסמך אחד לא נטען' : miss + ' מסמכים לא נטענו'}, ולכן הסכומים חסרים. הסנכרון הבא ינסה שוב.</span>` : '';
+  if (!f.at) return '<span class="late-tx">לא ידוע מתי עודכן לאחרונה</span>' + lost;
+  return (f.stale ? `<span class="late-tx">עודכן ${ago(f.at)}, ייתכן שחסרים מסמכים חדשים</span>` : 'עודכן ' + ago(f.at)) + lost;
+}
+
+const initials = (name) =>
+  (name || '')
+    .trim()
+    .split(/\s+/)
+    .filter((w) => /^\p{L}/u.test(w))
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join('');
+
+function bizRow(c, inLabel) {
+  const bits = [c.active ? 'ממוצע ' + money(c.avg) + ' לחודש' : '', c.last ? 'חשבונית אחרונה ' + fmtDay(c.last) : ''].filter(Boolean).join(' · ');
+  const end = c.month ? `<div class="big">${money(c.month)}</div>` : `<div class="small">לא חויב ${inLabel}</div>`;
+  return `<div class="row" role="button" tabindex="0" data-act="bizclient" data-key="${esc(c.key)}">
+    <span class="av" aria-hidden="true">${esc(initials(c.name)) || icon('people', 'xs')}</span>
+    <div class="main"><div class="t">${esc(c.name)}</div><div class="m">${esc(bits)}</div></div>
+    <div class="end">${end}${c.open > 0 ? `<span class="tag amber">פתוח ${money(c.open)}</span>` : ''}</div></div>`;
+}
+
+function bizMonthsTable(docs, sel, cur) {
+  const ms = incomeMonths(docs, cur, 24);
+  const rows = ms.map((m) => {
+    const s = monthIncome(docs, m);
+    return `<tr class="${m === sel ? 'on' : ''}" role="button" tabindex="0" data-act="goto" data-tab="biz" data-k="biz" data-v="${m}" aria-label="להציג את ${monthFull(m)}">
+      <td>${m === cur ? 'החודש' : monthLabel(m)}</td><td class="n">${money(s.hm)}</td><td class="n">${money(s.sf)}</td><td class="n"><b>${money(s.total)}</b></td></tr>`;
+  });
+  const y = cur.slice(0, 4);
+  const ytd = ms.filter((m) => m.startsWith(y)).reduce((a, m) => a + monthIncome(docs, m).total, 0);
+  return `<section class="sec">${secHead('לפי חודשים', ['calendar', 'blue'])}<div class="list"><table class="t months">
+    <thead><tr><th></th><th class="n">שיווק</th><th class="n">שחרורים</th><th class="n">סה״כ</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
+    <p class="note">מתחילת ${y}: <b>${money(ytd)}</b> לפני מע״מ. לחיצה על חודש מציגה אותו למעלה.</p></section>`;
+}
+
+export function bizView(v, f = 'month') {
+  const cur = monthKey(today());
+  const m = bizMonthOf(v);
+  const head = header('שיווק', monthFull(m) + ' · כמה הכנסתי מכל העסקים');
+  if (!hasData()) {
+    const msg = income.error
+      ? 'ההכנסות לא נטענו (' + esc(income.error) + '). הסנכרון הבא ינסה שוב.'
+      : income.notReady || !configured() || income.loaded
+        ? 'החיבור למורנינג עוד לא הופעל. אחרי ההפעלה יופיעו כאן כל לקוחות השיווק וכמה הכנסת בכל חודש משני העסקים, והנתונים יתעדכנו לבד כל יום.'
+        : 'טוען את ההכנסות…';
+    return head + `<section class="sec"><div class="empty"><b>עוד אין כאן נתונים</b>${msg}</div></section>`;
+  }
+  const docs = income.docs;
+  const s = monthIncome(docs, m);
+  const pm = prevMonth(m);
+  const p = monthIncome(docs, pm);
+  const inLabel = m === cur ? 'החודש' : 'ב' + monthName(m);
+  const all = marketingClients(docs, m);
+  const paidList = all.filter((c) => c.month !== 0);
+  const oweList = all.filter((c) => c.open > 0);
+  const openSum = oweList.reduce((a, c) => a + c.open, 0);
+  const pick = f === 'all' ? all : f === 'owe' ? oweList : paidList;
+  const was = (n) => `<div class="d">ב${monthName(pm)}: ${money(n)}</div>`;
+  const band = `<div class="band b4">
+      <div class="cell"><div class="v">${money(s.total)}</div><div class="k">הכנסתי ${inLabel}, לפני מע״מ</div>${was(p.total)}</div>
+      <div class="cell"><div class="v">${money(s.hm)}</div><div class="k">מזה שיווק</div>${was(p.hm)}</div>
+      <div class="cell"><div class="v">${money(s.sf)}</div><div class="k">מזה שחרור חשבונות</div>${was(p.sf)}</div>
+      <div class="cell"><div class="v">${paidList.length}</div><div class="k">${paidList.length === 1 ? 'לקוח שיווק חויב' : 'לקוחות שיווק חויבו'}</div>${openSum ? `<div class="d">פתוח לתשלום: ${money(openSum)}</div>` : ''}</div>
+    </div>
+    <p class="note">לפי מורנינג, לפי תאריך החשבונית, כולל חשבוניות שעוד לא שולמו. ${freshText()}. הסכום כבר כולל את התשלומים על שחרורי חשבונות, ולכן לא מחברים אותו עם "נכנס לקופה" במסך כסף.</p>`;
+  const empty = { month: 'אף לקוח שיווק לא חויב ' + inLabel, all: 'אין לקוחות שיווק בשנה האחרונה', owe: 'אין חשבוניות פתוחות' }[f] || '';
+  const listSec = `<section class="sec">${secHead('לקוחות השיווק', ['briefcase', 'green'])}
+    ${tally('bizf', [['month', 'חויבו ' + inLabel, paidList.length], ['all', 'כל הלקוחות', all.length], ['owe', 'חשבונית פתוחה', oweList.length, oweList.length > 0]], f).replace('class="tally"', 'class="tally t3"')}
+    <div class="list mt">${pick.length ? pick.map((c) => bizRow(c, inLabel)).join('') : `<div class="empty">${empty}</div>`}</div>
+    <p class="note">כל לקוח שהייתה לו חשבונית בעסק השיווק ב־12 החודשים האחרונים. ממוצע = לחודשים שחויב בהם. לחיצה על לקוח מציגה את החשבוניות שלו.</p></section>`;
+  return `${head}${bizPicker(m, cur)}
+    <section class="sec">${secHead('כמה הכנסתי ' + inLabel, ['coin', 'green'])}${band}</section>
+    ${cols(listSec, bizMonthsTable(docs, m, cur))}`;
+}
+
+// One marketing client: their invoices, newest first.
+export function bizClientSheet(key) {
+  const docs = clientDocs(income.docs, key);
+  if (!docs.length) return null;
+  const c = marketingClients(income.docs, monthKey(today())).find((x) => x.key === key);
+  const name = (c && c.name) || docs[0].client || 'לקוח';
+  const rows = docs
+    .map((d) => {
+      const open = isOpenDoc(d) ? `<span class="tag amber">פתוח ${money(d.opened)}</span>` : '';
+      return `<div class="row"><div class="main"><div class="t">${esc(DOC_NAMES[d.type] || 'מסמך')} ${esc(d.number || '')}</div><div class="m">${esc(fmtDay(d.date, true))}</div></div>
+        <div class="end"><div class="big ${amountOf(d) < 0 ? 'late-tx' : ''}">${money(amountOf(d))}</div>${open}</div></div>`;
+    })
+    .join('');
+  return `<div class="grab"></div>
+    <div class="sheet-h"><h3>${esc(name)}</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
+    <dl class="kv" style="margin-top:6px">
+      <dt>ב־12 החודשים האחרונים</dt><dd>${money(c ? c.year : 0)}</dd>
+      <dt>חודשים שחויב</dt><dd>${c ? c.active : 0}${c && c.active ? ', ממוצע ' + money(c.avg) + ' לחודש' : ''}</dd>
+      <dt>פתוח לתשלום</dt><dd>${c && c.open > 0 ? `<span class="late-tx">${money(c.open)}</span> (כולל מע״מ)` : 'אין'}</dd>
+    </dl>
+    <p class="note">הסכומים לפני מע״מ, כפי שהם במורנינג. מכאן רק רואים, ושום דבר לא משתנה במורנינג.</p>
+    <div class="sec list" style="margin-top:10px">${rows}</div>`;
+}
+
+// On the numbers screen: one line with the whole month of all businesses, opening the full view.
+function bizStrip(m) {
+  if (!hasData()) return '';
+  const s = monthIncome(income.docs, m);
+  const inLabel = m === monthKey(today()) ? 'החודש' : 'ב' + monthName(m);
+  return `<button class="strip" data-act="goto" data-tab="biz" data-k="biz" data-v="${m}">${icon('briefcase', 'xs')}<span>הכנסתי ${inLabel} מכל העסקים: <b>${money(s.total)}</b> לפני מע״מ, לפי מורנינג</span>${icon('arrow', 'xs')}</button>`;
 }
 
 // ---------- Header ----------

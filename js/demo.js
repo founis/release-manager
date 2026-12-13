@@ -58,7 +58,7 @@ export function demoCases() {
   won({ name: 'תמר אוחיון', source: 'גוגל', channel: 'וואטסאפ', problem: 'וואטסאפ נחסם', amount: 1200, entered_at: daysAgo(125), blocked_on: addDays(today(), -125), release: addDays(today(), -65), released_on: addDays(today(), -64) }, [[1200, addDays(today(), -64), 'ביט']]);
 
   // Closed today with a first payment today, so "נמכר היום" has something to show.
-  won({ name: 'ליאור אזולאי', source: 'גוגל', channel: 'וואטסאפ', problem: 'וואטסאפ נחסם', amount: 1500, entered_at: minsAgo(60 * 3), closed_at: minsAgo(20), blocked_on: addDays(today(), -1), release: addDays(today(), 59) }, [[500, today(), 'ביט']]);
+  won({ name: 'עידו שגיא', source: 'גוגל', channel: 'וואטסאפ', problem: 'וואטסאפ נחסם', amount: 1500, entered_at: minsAgo(60 * 3), closed_at: minsAgo(20), blocked_on: addDays(today(), -1), release: addDays(today(), 59) }, [[500, today(), 'ביט']]);
   // A client from four months ago who wrote again today: two inquiries in one client file.
   const back = L.find((c) => c.name === 'תמר אוחיון');
   add({ name: 'תמר אוחיון', phone: back.phone, source: 'לקוח חוזר', channel: 'וואטסאפ', problem: 'אינסטגרם', entered_at: minsAgo(22) });
@@ -110,3 +110,70 @@ export const linRows = (cases) =>
   cases
     .filter((c) => !c.deleted && c.stage === 'won')
     .map((c) => ({ id: c.id, name: c.name || '', phone: c.phone || '', email: c.email || '', problem: c.problem || '', closed_at: c.closed_at, blocked_on: c.blocked_on, release: c.release, released_on: c.released_on, lin_cost: +c.lin_cost > 0 ? +c.lin_cost : null, no: +c.no > 0 ? +c.no : null }));
+
+// The demo's income documents, as the morning loader would put them in the cloud table "income".
+// Invented businesses and placeholder sums. Includes the cases the counting must leave out:
+// a cancelled invoice and its cancelling note, money between his own businesses, a credit note.
+export function demoIncome() {
+  const t = today();
+  const ym = (back) => {
+    const d = new Date(t + 'T12:00:00');
+    d.setDate(1);
+    d.setMonth(d.getMonth() - back);
+    return d.toISOString().slice(0, 7);
+  };
+  const day = (back, dd) => {
+    const m = ym(back);
+    const last = back === 0 ? +t.slice(8, 10) : 28;
+    return m + '-' + String(Math.min(dd, last)).padStart(2, '0');
+  };
+  const rows = [];
+  let no = 60000;
+  const doc = (biz, type, date, client, ex_vat, extra = {}) => {
+    no++;
+    rows.push({
+      id: 'demo-' + biz + '-' + no,
+      data: { kind: 'doc', biz, type, number: String(no), date, status: 1, client_id: 'demo-' + client, client, ex_vat, vat: biz === 'hm' ? Math.round(ex_vat * 0.18) : 0, opened: 0, internal: false, ...extra },
+      updated_at: new Date().toISOString(),
+    });
+  };
+  // Monthly retainers: [client, price, from month back, to month back (0 = this month), day]
+  const retainers = [
+    ['סטודיו לבנדר', 3200, 23, 0, 3],
+    ['מאפיית שקדיה', 1800, 20, 0, 5],
+    ['קליניקת אורנים', 4500, 14, 0, 2],
+    ['מוסך גלבוע', 2400, 18, 3, 10],
+    ['פרחי נורית', 1500, 9, 0, 12],
+    ['יוגה בגבעה', 1200, 6, 1, 8],
+    ['חומוס הנמל', 2800, 11, 0, 20],
+  ];
+  for (const [client, price, from, to, dd] of retainers)
+    for (let b = from; b >= to; b--) {
+      if (b === 0 && dd > +t.slice(8, 10)) continue;
+      doc('hm', 320, day(b, dd), client, price);
+    }
+  // One-off projects (website builds, campaigns).
+  doc('hm', 305, day(16, 14), 'עורכי דין כהן לוי', 8500);
+  doc('hm', 305, day(7, 22), 'מסעדת הגפן', 6200);
+  doc('hm', 305, day(2, 17), 'מכון כושר אופק', 4800);
+  // Open this month: an invoice not paid yet.
+  doc('hm', 305, day(0, 1), 'מסעדת הגפן', 3500, { status: 0, opened: 4130 });
+  // A credit note last month on a retainer.
+  doc('hm', 330, day(1, 25), 'מאפיית שקדיה', -600);
+  // An invoice cancelled and reissued: neither the cancelled one nor its cancelling note count.
+  doc('hm', 305, day(1, 15), 'חומוס הנמל', 9900, { status: 4 });
+  doc('hm', 330, day(1, 15), 'חומוס הנמל', -9900, { status: 3 });
+  // The exempt business: receipts for account releases.
+  for (let b = 23; b >= 0; b--) {
+    const k = 1 + ((b * 7) % 4);
+    for (let i = 0; i < k; i++) {
+      const dd = 3 + i * 6;
+      if (b === 0 && dd > +t.slice(8, 10)) continue;
+      doc('sf', 400, day(b, dd), 'לקוח שחרור ' + (b * 10 + i), [900, 1500, 1800, 2500][(b + i) % 4]);
+    }
+  }
+  // Money moved between his own businesses: never income.
+  doc('sf', 400, day(4, 2), 'העברה בין העסקים', 10000, { internal: true });
+  rows.push({ id: 'sync', data: { kind: 'sync', at: new Date(Date.now() - 3 * 3600000).toISOString(), rows: rows.length }, updated_at: new Date().toISOString() });
+  return rows;
+}

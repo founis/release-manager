@@ -1,0 +1,178 @@
+// What came in from all his businesses, as the accounting app (morning) has it: every document of
+// the marketing business (with VAT) and of the exempt business (account releases). A loader that
+// runs outside this app copies them into the cloud table "income"; this file only reads them.
+// Kept in memory only, on his screen only: Lin's screen never imports this file, and the table
+// answers only his login.
+import { monthKey } from './util.js';
+import { prevMonth, nextMonth, monthRange } from './model.js';
+import { CLOUD_URL } from './backend.js';
+
+export const BIZ = { hm: 'שיווק', sf: 'שחרור חשבונות' };
+export const income = { docs: [], sync: null, loaded: false, notReady: false, error: '' };
+
+let api = null;
+export const useIncomeApi = (a) => (api = a);
+
+// The rows of the table, read with his login. No table yet (it is created only after his yes)
+// means an empty screen that says so, never a failed sync. The server hands out at most a set
+// number of rows per request, so the documents come in pages; the sync row first, so nothing is
+// fetched again when the loader has not run since the last time.
+export function realIncomeApi(getHeaders) {
+  async function get(query) {
+    const res = await fetch(CLOUD_URL + '/rest/v1/income?' + query, { headers: await getHeaders() });
+    if (res.ok) return res.json();
+    const e = await res.json().catch(() => ({}));
+    if (res.status === 404 || e.code === 'PGRST205' || e.code === '42P01') throw Object.assign(new Error('not ready'), { notReady: true });
+    if (res.status === 401 || res.status === 403) throw new Error('צריך להיכנס מחדש');
+    throw new Error('ההכנסות לא נטענו (' + res.status + ')');
+  }
+  return {
+    sync: async () => (await get('select=id,data,updated_at&id=eq.sync'))[0] || null,
+    async all() {
+      const out = [];
+      for (let off = 0; off < 200000; off += PAGE) {
+        const page = await get('select=id,data,updated_at&order=id.asc&limit=' + PAGE + '&offset=' + off);
+        out.push(...page);
+        if (page.length < PAGE) break;
+      }
+      return out;
+    },
+  };
+}
+export const PAGE = 1000;
+
+export function takeRows(rows) {
+  const docs = [];
+  let sync = null;
+  for (const r of rows || []) {
+    const d = r && r.data;
+    if (!d) continue;
+    if (d.kind === 'sync') sync = { ...d, at: d.at || r.updated_at };
+    else if (d.kind === 'doc') docs.push({ ...d, id: r.id });
+  }
+  return { docs, sync };
+}
+
+export async function loadIncome() {
+  if (!api) return;
+  try {
+    const s = await api.sync();
+    const at = s && s.data && s.data.at;
+    // Nothing new since the last read: keep what is here.
+    if (income.loaded && at && income.sync && income.sync.at === at) return;
+    const got = takeRows(await api.all());
+    // The sync row asked on its own counts even if a short read left it out of the pages.
+    const sync = got.sync || (s && s.data ? { ...s.data, at: at || s.updated_at } : null);
+    Object.assign(income, { docs: got.docs, sync, loaded: true, notReady: false, error: '' });
+  } catch (e) {
+    Object.assign(income, { loaded: false, notReady: !!e.notReady, error: e.notReady ? '' : e.message || 'לא נטען' });
+  }
+}
+
+// The loader has run at least once and something came back.
+export const hasData = () => income.loaded && (!!income.sync || income.docs.length > 0);
+// Fewer documents here than the loader says the table holds: part of them did not arrive.
+export const missingRows = () => (income.sync && +income.sync.rows > income.docs.length ? +income.sync.rows - income.docs.length : 0);
+
+// ---------- What counts ----------
+// Marketing: tax invoices (305), tax invoice-receipts (320) and credit notes (330), before VAT.
+// Account releases (exempt, no VAT): receipts (400). Cancelled documents (4) and the documents
+// that cancel them (3) never count, and neither does money moved between his own businesses.
+const LIVE = new Set([0, 1, 2]);
+export function counts(d) {
+  if (!d || d.kind !== 'doc' || d.internal || !LIVE.has(+d.status) || !d.date) return false;
+  if (d.biz === 'hm') return [305, 320, 330].includes(+d.type);
+  if (d.biz === 'sf') return +d.type === 400;
+  return false;
+}
+// A credit note takes money off, whatever sign it was stored with.
+export const amountOf = (d) => (+d.type === 330 ? -Math.abs(+d.ex_vat || 0) : +d.ex_vat || 0);
+// A client is known by morning's id, then by tax id, then by name.
+export const clientKey = (d) => d.client_id || (d.client_tax ? 't:' + d.client_tax : 'n:' + String(d.client || '').trim());
+
+const inMonth = (d, m) => monthKey(d.date) === m;
+export const isOpenDoc = (d) => +d.status === 0 && +d.opened > 0 && [300, 305].includes(+d.type);
+
+export function monthIncome(docs, m) {
+  let hm = 0;
+  let sf = 0;
+  let n = 0;
+  for (const d of docs) {
+    if (!counts(d) || !inMonth(d, m)) continue;
+    if (d.biz === 'hm') hm += amountOf(d);
+    else sf += amountOf(d);
+    n++;
+  }
+  return { m, hm, sf, total: hm + sf, n };
+}
+
+// The 12 months that end with m, oldest first.
+export function lastMonths(m, n = 12) {
+  const out = [m];
+  while (out.length < n) out.unshift(prevMonth(out[0]));
+  return out;
+}
+
+// The marketing clients around month m: what each one brought in that month and the one before,
+// over the last 12 months, and what is still open on their invoices today.
+export function marketingClients(docs, m) {
+  const year = new Set(lastMonths(m));
+  const pm = prevMonth(m);
+  const end = monthRange(m)[1];
+  const by = new Map();
+  const get = (d) => {
+    const k = clientKey(d);
+    if (!by.has(k)) by.set(k, { key: k, name: '', nameAt: '', month: 0, prev: 0, year: 0, months: new Set(), last: '', open: 0, n: 0 });
+    return by.get(k);
+  };
+  for (const d of docs) {
+    if (d.biz !== 'hm' || d.kind !== 'doc') continue;
+    // Money still open on an invoice, as of today. Only an open document (0): one marked closed
+    // by hand may still carry an amount, but it is not waiting for money.
+    if (isOpenDoc(d)) get(d).open += +d.opened;
+    if (!counts(d) || d.date > end) continue;
+    const c = get(d);
+    if ((d.date || '') >= c.nameAt && d.client) Object.assign(c, { name: String(d.client).trim(), nameAt: d.date });
+    const mk = monthKey(d.date);
+    const a = amountOf(d);
+    if (mk === m) c.month += a;
+    if (mk === pm) c.prev += a;
+    if (year.has(mk)) {
+      c.year += a;
+      if (a > 0) c.months.add(mk);
+      c.n++;
+    }
+    if (d.date > c.last) c.last = d.date;
+  }
+  return [...by.values()]
+    .filter((c) => c.n > 0 || c.open > 0)
+    .map((c) => ({ ...c, name: c.name || 'לקוח בלי שם', active: c.months.size, avg: c.months.size ? c.year / c.months.size : 0 }))
+    .sort((a, b) => b.month - a.month || b.prev - a.prev || (b.last || '').localeCompare(a.last || ''));
+}
+
+// One client's documents, newest first, for the client card.
+export function clientDocs(docs, key) {
+  return docs
+    .filter((d) => d.biz === 'hm' && d.kind === 'doc' && clientKey(d) === key && (counts(d) || isOpenDoc(d)))
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || String(b.number).localeCompare(String(a.number)));
+}
+
+// Months from the first document up to upTo, newest first.
+export function incomeMonths(docs, upTo, max = 24) {
+  let first = upTo;
+  for (const d of docs) if (counts(d) && monthKey(d.date) < first) first = monthKey(d.date);
+  const out = [];
+  for (let m = upTo; m >= first && out.length < max; m = prevMonth(m)) out.push(m);
+  return out;
+}
+
+// When the loader last ran. Past two days the figure on screen may be old, and the screen says so.
+export function freshness(sync, now = Date.now()) {
+  const at = sync && Date.parse(sync.at);
+  if (!at) return { at: null, hours: null, stale: true };
+  const hours = (now - at) / 3600000;
+  return { at: new Date(at).toISOString(), hours, stale: hours > 48 };
+}
+
+export const DOC_NAMES = { 300: 'חשבון עסקה', 305: 'חשבונית מס', 320: 'חשבונית מס קבלה', 330: 'זיכוי', 400: 'קבלה' };
+export { nextMonth };

@@ -3,15 +3,16 @@ import { $, $$, esc, today, nowIso, normPhone, waNumber, telHref, money, fmtMome
 import { state, load, loadDemo, onChange, commit, remove, byId, visible, setCfg, setProducts, backupJson, importJson, refresh, currentSession } from './store.js';
 import { cloud, configured, pull, connect, connectLink, readConnectCode, signIn, signOut, headers, onPulled } from './cloud.js';
 import * as F from './casefile.js';
+import { useIncomeApi, realIncomeApi, loadIncome } from './income.js';
 import { realApi, demoApi, checkFile } from './shared.js';
 import * as M from './model.js';
 import * as V from './views.js';
 import { parseLead } from './parse.js';
 import { icon } from './icons.js';
-import { demoCases, demoProducts, demoFiles } from './demo.js';
+import { demoCases, demoProducts, demoFiles, demoIncome } from './demo.js';
 import { products, productById, productOf, productFor, amounts, firstPay, snapshot } from './products.js';
 
-const ui = { tab: 'today', leads: 'open', clients: 'process', numbers: 'month', q: '' };
+const ui = { tab: 'today', leads: 'open', clients: 'process', numbers: 'month', biz: '', bizf: 'month', q: '' };
 let sheet = null; // { kind, id, draft }
 // The quick tidy of inquiries with no next step. Kept apart from the sheet, so opening the
 // client form from it and coming back keeps the place, the skips and the undo list.
@@ -29,6 +30,8 @@ const TABS = [
   ['handled', 'תיקים שטופלו', 'folderCheck', 'טופלו'],
   ['money', 'כסף', 'coin'],
   ['numbers', 'מספרים', 'chart'],
+  // His income from all his businesses, from morning, and the marketing clients behind it.
+  ['biz', 'שיווק', 'briefcase'],
 ];
 
 function viewHtml() {
@@ -39,6 +42,7 @@ function viewHtml() {
     case 'handled': return V.handledView(ui.q);
     case 'money': return V.moneyView(ui.month);
     case 'numbers': return V.numbersView(ui.numbers);
+    case 'biz': return V.bizView(ui.biz, ui.bizf);
     default: return V.todayView();
   }
 }
@@ -140,6 +144,7 @@ function sheetHtml() {
     case 'acct': return c && !c.deleted ? V.acctSheet(c, d) : null;
     case 'lin': return c && !c.deleted ? V.linSheet(c, d) : null;
     case 'invoice': return V.invoiceSheet(d.number);
+    case 'bizclient': return V.bizClientSheet(d.key);
   }
   return null;
 }
@@ -457,6 +462,10 @@ const actions = {
   },
   open(el) {
     openSheet('case', el.dataset.id);
+  },
+  // A marketing client from morning: their invoices.
+  bizclient(el) {
+    openSheet('bizclient', null, { key: el.dataset.key });
   },
   // The client file: every inquiry of this person.
   person(el) {
@@ -1202,8 +1211,14 @@ else load();
 
 // The shared parts of each client file: the database, or memory in the demo.
 F.useApi(demo ? demoApi(demoFiles(state.cases)) : realApi(headers));
-onPulled(F.loadAll);
-if (demo) F.loadAll();
+useIncomeApi(demo ? { sync: async () => demoIncome().find((r) => r.id === 'sync'), all: async () => demoIncome() } : realIncomeApi(headers));
+// After every sync: the parts of each client file, then the income from morning (each on its own).
+onPulled(async () => {
+  await F.loadAll();
+  await loadIncome();
+  refresh();
+});
+if (demo) F.loadAll().then(loadIncome).then(refresh);
 
 // Redraw the open case after any change, except while a field in it is being typed in.
 const typingInSheet = () => {
@@ -1212,7 +1227,7 @@ const typingInSheet = () => {
 };
 onChange(() => {
   renderView();
-  if (sheet && (sheet.kind === 'case' || sheet.kind === 'person' || sheet.kind === 'invoice') && !typingInSheet()) renderSheet();
+  if (sheet && (sheet.kind === 'case' || sheet.kind === 'person' || sheet.kind === 'invoice' || sheet.kind === 'bizclient') && !typingInSheet()) renderSheet();
   else if (sheet && sheet.kind === 'settings') liveUpdate();
 });
 
