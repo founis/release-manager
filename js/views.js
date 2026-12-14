@@ -18,7 +18,7 @@ import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoic
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 import { income, monthIncome, marketingClients, clientDocs, incomeMonths, freshness, amountOf, isOpenDoc, hasData, missingRows, DOC_NAMES } from './income.js';
 
-export const VERSION = '4.12.0';
+export const VERSION = '4.12.1';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -1527,10 +1527,20 @@ function productField(c, d) {
   const p = productOf(c, d.prod);
   let vat = '';
   if (p && p.vat) {
-    vat = `<div class="field"><label>עם מע״מ או בלי?</label>${chipsKV('vat', [['1', 'עם מע״מ: ' + money(amounts(p, true).total)], ['0', 'בלי מע״מ: ' + money(amounts(p, false).total)]], d.vat)}
+    // Until it is picked the form cannot be saved, so it says so here too (the save button jumps here).
+    vat = `<div class="field" id="f_vat"><label>עם מע״מ או בלי?${d.vat ? '' : ' <span class="req">חובה לבחור</span>'}</label>${chipsKV('vat', [['1', 'עם מע״מ: ' + money(amounts(p, true).total)], ['0', 'בלי מע״מ: ' + money(amounts(p, false).total)]], d.vat)}
       <p class="hint">לפי העסק שמוציא לו את הקבלה.</p></div>`;
   }
   return `<div class="field"><label>מוצר</label>${chipsKV('prod', opts, d.prod)}</div>${vat}`;
+}
+
+// A save button that is not ready yet says what is missing, and a tap on it jumps to that field
+// (a disabled button ignores taps, so it only looks faded).
+const NEED = { vat: 'חסר: עם מע״מ או בלי', amount: 'חסר: המחיר', paid: 'חסר: כמה שילם', over: 'הסכום ששילם גדול מהמחיר' };
+function saveBtn(act, id, need, label) {
+  return need
+    ? `<button class="btn primary off" data-act="${act}" data-id="${id}" data-need="${need}" aria-disabled="true">${NEED[need]}</button>`
+    : `<button class="btn primary" data-act="${act}" data-id="${id}">${label}</button>`;
 }
 
 // Payment plan, time and terms of the chosen product, for the price typed.
@@ -1583,7 +1593,8 @@ export function winSheet(c, d) {
   const first = p && price ? firstPay(p, d.vat === '1', price) : 0;
   const opts = price ? [[String(Math.round(price / 2)), 'חצי: ' + money(price / 2)], [String(price), 'הכל: ' + money(price)]] : [];
   if (first && first < price && !opts.some(([v]) => +v === first)) opts.unshift([String(first), 'מקדמה: ' + money(first)]);
-  const canSave = price > 0 && now > 0 && !over && !needVat;
+  // What still blocks saving. The button says it, and a tap on it jumps to that field.
+  const need = needVat ? 'vat' : !price ? 'amount' : !now ? 'paid' : over ? 'over' : '';
   return `<div class="grab"></div>
     <div class="sheet-h"><h3>העברה ללקוחות</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
     <div class="sub" style="color:var(--muted)">${who(c)}${c.problem ? ', ' + esc(c.problem) : ''}</div>
@@ -1601,16 +1612,14 @@ export function winSheet(c, d) {
       <div class="field"><label for="w_days">ימים עד שחרור</label><input id="w_days" class="input" type="number" inputmode="numeric" data-draft="days" value="${esc(d.days ?? '')}"></div>
     </div>
     <p class="hint" data-live="rel">${release ? 'צפי שחרור: <b>' + fmtDay(release, true) + '</b>' : 'בלי יום חסימה אין צפי שחרור. אפשר להוסיף אחר כך.'}</p>
-    <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveWin" data-id="${c.id}" ${canSave ? '' : 'disabled'}>${
-      needVat ? 'בחר עם מע״מ או בלי' : !price ? 'כתוב מחיר' : !now ? 'כתוב כמה שילם' : over ? 'הסכום גדול מהמחיר' : 'העברה ללקוחות'
-    }</button></div>`;
+    <div class="sticky-save" data-live="save">${saveBtn('saveWin', c.id, need, 'העברה ללקוחות')}</div>`;
 }
 
 // A price offered to an inquiry. He stays an inquiry until he pays.
 export function quoteSheet(c, d) {
   const p = productOf(c, d.prod);
   const needVat = !!(p && p.vat && !d.vat);
-  const ok = +d.amount > 0 && !needVat;
+  const need = needVat ? 'vat' : !(+d.amount > 0) ? 'amount' : '';
   return `<div class="grab"></div>
     <div class="sheet-h"><h3>הצעת מחיר</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
     <div class="sub" style="color:var(--muted)">${who(c)}${c.problem ? ', ' + esc(c.problem) : ''}</div>
@@ -1619,7 +1628,7 @@ export function quoteSheet(c, d) {
     ${planBox(c, d, +d.amount || 0)}
     <div class="field"><label>מתי להזכיר לך לחזור אליו</label>${chipsKV('fu', [['tmr', 'מחר בבוקר'], ['3d', 'בעוד 3 ימים'], ['none', 'בלי תזכורת']], d.fu)}</div>
     <p class="hint">הוא נשאר בפניות עם המחיר הזה. אחרי השמירה אפשר לשלוח לו את ההצעה בוואטסאפ. כשהוא משלם, לוחצים "שילם: העברה ללקוחות" והמחיר והמקדמה כבר ממולאים.</p>
-    <div class="sticky-save" data-live="save"><button class="btn primary" data-act="saveQuote" data-id="${c.id}" ${ok ? '' : 'disabled'}>${needVat ? 'בחר עם מע״מ או בלי' : 'שמירת הצעת המחיר'}</button></div>`;
+    <div class="sticky-save" data-live="save">${saveBtn('saveQuote', c.id, need, 'שמירת הצעת המחיר')}</div>`;
 }
 
 export function loseSheet(c) {

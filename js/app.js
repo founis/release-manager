@@ -375,6 +375,28 @@ function setProduct(c, p, vat) {
   c.vat = v;
 }
 
+// A tap on a save button that is not ready: go to what is missing, light it up and say what to do.
+function showNeed(need) {
+  const amount = sheet.kind === 'quote' ? '#q_amount' : '#w_amount';
+  const where = {
+    vat: ['#f_vat', 'בחר כאן אם העסקה עם מע״מ או בלי. המחיר יתמלא לבד.'],
+    amount: [amount, 'כתוב כאן את המחיר.'],
+    paid: ['#w_paid', 'כתוב כאן כמה שילם.'],
+    over: ['#w_paid', 'הסכום ששילם גדול מהמחיר. תקן כאן.'],
+  }[need];
+  if (!where) return;
+  const el = $(where[0], $('#sheet'));
+  toast(where[1]);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const box = el.closest('.field') || el;
+  box.classList.remove('flash');
+  void box.offsetWidth;
+  box.classList.add('flash');
+  setTimeout(() => box.classList.remove('flash'), 1800);
+  if (el.matches('input')) el.focus({ preventScroll: true });
+}
+
 // Picking a product, or with/without VAT, fills the price (and in the client form the first payment).
 function priceFromProduct(g) {
   const d = sheet.draft;
@@ -585,7 +607,7 @@ const actions = {
     const c = byId(el.dataset.id);
     const d = sheet.draft;
     const p = productOf(c, d.prod);
-    if (!(+d.amount > 0) || (p && p.vat && !d.vat)) return;
+    if (!(+d.amount > 0) || (p && p.vat && !d.vat)) return showNeed(el.dataset.need);
     M.setStage(c, 'quoted', { amount: +d.amount });
     setProduct(c, p, d.vat);
     if (d.fu === 'none') c.followup_at = null;
@@ -617,7 +639,7 @@ const actions = {
     const d = sheet.draft;
     // A client is someone who paid: price and a first payment are both required.
     const p = productOf(c, d.prod);
-    if (!(+d.amount > 0) || !(+d.paidNow > 0) || M.paid(c) + +d.paidNow > +d.amount || (p && p.vat && !d.vat)) return;
+    if (!(+d.amount > 0) || !(+d.paidNow > 0) || M.paid(c) + +d.paidNow > +d.amount || (p && p.vat && !d.vat)) return showNeed(el.dataset.need);
     setProduct(c, p, d.vat);
     // What this case costs with Lin, when the product says so and nothing was typed for this client.
     if (p && +p.lin > 0 && !(+c.lin_cost > 0)) c.lin_cost = +p.lin;

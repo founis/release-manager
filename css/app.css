@@ -356,6 +356,11 @@ table.t.months tbody tr.on td { background: var(--signal-bg); color: var(--signa
 .btn.ghost { background: transparent; }
 .btn:active { filter: brightness(.95); }
 .btn[disabled] { opacity: .45; }
+/* A save button not ready yet: faded like a disabled one, but a tap shows what is missing. */
+.btn.off { opacity: .55; }
+.field .req { margin-inline-start: 6px; padding: 1px 8px; border-radius: 99px; background: var(--late-bg); color: var(--late); font-size: 12px; font-weight: 600; }
+.field.flash { animation: needflash 1.8s ease-out; border-radius: var(--r-md); }
+@keyframes needflash { 0%, 45% { background: var(--late-bg); box-shadow: 0 0 0 8px var(--late-bg); } 100% { background: transparent; box-shadow: 0 0 0 8px transparent; } }
 /* The money of one client: deal, paid, left to collect. The one block a client card opens with. */
 .mbox { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px 16px; margin-top: 12px; }
 .mbox.due { border-color: #f1b4b7; box-shadow: inset -3px 0 0 var(--late); }
@@ -456,6 +461,7 @@ body.gated .fab, body.gated .nav { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .sheet, .sheet-back, .toast { transition: none; }
   .timer.late .svg { animation: none; }
+  .field.flash { animation: none; background: var(--late-bg); box-shadow: 0 0 0 8px var(--late-bg); }
 }
 @media (min-width: 640px) {
   .top h1 { font-size: 30px; }
