@@ -9,7 +9,8 @@ import * as M from './model.js';
 import * as V from './views.js';
 import { parseLead } from './parse.js';
 import { icon } from './icons.js';
-import { demoCases, demoProducts, demoFiles, demoIncome } from './demo.js';
+import { demoCases, demoProducts, demoFiles, demoIncome, demoDebts } from './demo.js';
+import { debtById, newDebtId, putDebt, leftOf } from './debts.js';
 import { products, productById, productOf, productFor, amounts, firstPay, snapshot } from './products.js';
 
 const ui = { tab: 'today', leads: 'open', clients: 'process', numbers: 'month', biz: '', bizf: 'month', q: '' };
@@ -145,6 +146,7 @@ function sheetHtml() {
     case 'lin': return c && !c.deleted ? V.linSheet(c, d) : null;
     case 'invoice': return V.invoiceSheet(d.number);
     case 'bizclient': return V.bizClientSheet(d.key);
+    case 'debt': return V.debtSheet(d);
   }
   return null;
 }
@@ -383,6 +385,10 @@ function showNeed(need) {
     amount: [amount, 'כתוב כאן את המחיר.'],
     paid: ['#w_paid', 'כתוב כאן כמה שילם.'],
     over: ['#w_paid', 'הסכום ששילם גדול מהמחיר. תקן כאן.'],
+    name: ['#d_name', 'כתוב כאן את שם הלקוח.'],
+    sum: ['#d_amount', 'כתוב כאן כמה הוא חייב.'],
+    pay: ['#d_pay', 'כתוב כאן כמה שילם, או לחץ "הכל".'],
+    payOver: ['#d_pay', 'הסכום גדול ממה שנשאר לו לשלם. תקן כאן.'],
   }[need];
   if (!where) return;
   const el = $(where[0], $('#sheet'));
@@ -489,6 +495,56 @@ const actions = {
   // A marketing client from morning: their invoices.
   bizclient(el) {
     openSheet('bizclient', null, { key: el.dataset.key });
+  },
+  // ---------- Debtors (tab "שיווק") ----------
+  newDebt() {
+    openSheet('debt', null, { name: '', amount: '', what: '', since: today(), phone: '', note: '' });
+  },
+  debt(el) {
+    const x = debtById(el.dataset.id);
+    if (!x) return;
+    openSheet('debt', null, { id: x.id, name: x.name || '', amount: String(x.amount ?? ''), what: x.what || '', since: x.since || '', phone: x.phone || '', note: x.note || '', pay: '', payDay: today() });
+  },
+  saveDebt(el) {
+    const d = sheet.draft;
+    const name = String(d.name || '').trim();
+    if (!name || !(+d.amount > 0)) return showNeed(el.dataset.need);
+    const fields = { name, amount: +d.amount, what: String(d.what || '').trim(), since: d.since || today(), phone: String(d.phone || '').trim(), note: String(d.note || '').trim() };
+    const x = d.id ? debtById(d.id) : null;
+    if (x) {
+      putDebt({ ...x, ...fields });
+      closeSheet();
+      toast('הפרטים של ' + name + ' נשמרו');
+    } else {
+      const n = putDebt({ id: newDebtId(), ...fields, payments: [], by: 'app' });
+      closeSheet();
+      toast(name + ' נוסף לחייבים: ' + money(leftOf(n)));
+    }
+  },
+  payDebt(el) {
+    const d = sheet.draft;
+    const x = debtById(d.id);
+    if (!x) return;
+    const pay = +d.pay || 0;
+    if (!(pay > 0) || pay > leftOf(x)) return showNeed(el.dataset.need);
+    const before = x;
+    const n = putDebt({ ...x, payments: [...(x.payments || []), { day: d.payDay || today(), amount: pay }] });
+    const undo = { label: 'ביטול', run: () => putDebt(before) };
+    if (leftOf(n) > 0) {
+      Object.assign(d, { pay: '', payDay: today() });
+      renderSheet();
+      toast('נרשם תשלום של ' + money(pay) + '. נשאר ' + money(leftOf(n)), undo);
+    } else {
+      closeSheet();
+      toast(n.name + ' שילם הכל וירד מהרשימה', undo);
+    }
+  },
+  delDebt(el) {
+    const x = debtById(el.dataset.id);
+    if (!x || !confirm('למחוק את ' + x.name + ' מרשימת החייבים?')) return;
+    putDebt({ ...x, deleted: true });
+    closeSheet();
+    toast(x.name + ' נמחק מהרשימה', { label: 'ביטול', run: () => putDebt({ ...x, deleted: false }) });
   },
   // The client file: every inquiry of this person.
   person(el) {
@@ -1229,7 +1285,7 @@ if (/[#&](access_token|error_code)=/.test(location.hash) && /type=(invite|recove
   location.replace('lin.html' + location.hash);
 
 const demo = new URLSearchParams(location.search).has('demo');
-if (demo) loadDemo(demoCases(), demoProducts());
+if (demo) loadDemo(demoCases(), demoProducts(), demoDebts());
 else load();
 
 // The shared parts of each client file: the database, or memory in the demo.
@@ -1250,7 +1306,7 @@ const typingInSheet = () => {
 };
 onChange(() => {
   renderView();
-  if (sheet && (sheet.kind === 'case' || sheet.kind === 'person' || sheet.kind === 'invoice' || sheet.kind === 'bizclient') && !typingInSheet()) renderSheet();
+  if (sheet && (sheet.kind === 'case' || sheet.kind === 'person' || sheet.kind === 'invoice' || sheet.kind === 'bizclient' || sheet.kind === 'debt') && !typingInSheet()) renderSheet();
   else if (sheet && sheet.kind === 'settings') liveUpdate();
 });
 

@@ -4,7 +4,7 @@ import { state, visible } from './store.js';
 import { cloud, configured } from './cloud.js';
 import { icon } from './icons.js';
 import {
-  esc, money, since, ago, fmtDay, fmtMoment, relDay, today, dayOf, daysBetween, daysUntil, fmtPhone,
+  esc, money, since, ago, fmtDay, fmtMoment, relDay, today, dayOf, daysBetween, daysUntil, fmtPhone, telHref,
   monthKey, monthName, addDays, minutesSince,
 } from './util.js';
 import {
@@ -16,9 +16,10 @@ import {
 import { products, productOf, productOptions, amounts, firstPay } from './products.js';
 import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoiceCheck, searchWords, hasApi } from './casefile.js';
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
-import { income, monthIncome, marketingClients, clientDocs, incomeMonths, freshness, amountOf, isOpenDoc, hasData, missingRows, DOC_NAMES } from './income.js';
+import { income, monthIncome, marketingClients, clientDocs, incomeMonths, freshness, amountOf, isOpenDoc, hasData, missingRows, DOC_NAMES, openInvoicesByClient } from './income.js';
+import { openDebts, debtById, paidOf, leftOf } from './debts.js';
 
-export const VERSION = '4.12.1';
+export const VERSION = '4.13.0';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -988,6 +989,41 @@ function bizMonthsTable(docs, sel, cur) {
     <p class="note">מתחילת ${y}: <b>${money(ytd)}</b> לפני מע״מ. לחיצה על חודש מציגה אותו למעלה.</p></section>`;
 }
 
+// ---------- Who owes him money (tab "שיווק") ----------
+// The debtors he wrote down (in the app, or added for him from the computer), then the marketing
+// invoices still open in morning (the same sums as "פתוח לתשלום"). A payment written here is only
+// a note on the debt: the income figures come from morning alone.
+function debtsSec() {
+  const mine = openDebts();
+  const inv = hasData() ? openInvoicesByClient(income.docs, income.sync) : [];
+  const mineSum = mine.reduce((s, d) => s + leftOf(d), 0);
+  const invSum = inv.reduce((s, c) => s + c.open, 0);
+  const total = mineSum + invSum;
+  const mineRow = (d) => {
+    const bits = [d.what, d.since ? 'מ־' + fmtDay(d.since) : '', paidOf(d) > 0 ? 'שילם ' + money(paidOf(d)) + ' מתוך ' + money(d.amount) : '']
+      .filter(Boolean)
+      .join(' · ');
+    return `<div class="row" role="button" tabindex="0" data-act="debt" data-id="${esc(d.id)}">
+      <span class="av" aria-hidden="true">${esc(initials(d.name)) || icon('people', 'xs')}</span>
+      <div class="main"><div class="t">${esc(d.name)}</div><div class="m">${esc(bits)}</div></div>
+      <div class="end"><div class="big">${money(leftOf(d))}</div></div></div>`;
+  };
+  const invRow = (c) => {
+    const bits = (c.n === 1 ? 'חשבונית פתוחה במורנינג' : c.n + ' חשבוניות פתוחות במורנינג') + (c.oldest ? ' מ־' + fmtDay(c.oldest) : '');
+    return `<div class="row" role="button" tabindex="0" data-act="bizclient" data-key="${esc(c.key)}">
+      <span class="av" aria-hidden="true">${esc(initials(c.name)) || icon('people', 'xs')}</span>
+      <div class="main"><div class="t">${esc(c.name)}</div><div class="m">${esc(bits)}${c.unsure ? ' · <span class="late-tx">ייתכן ששולמה: לא נבדקה בעדכון האחרון</span>' : ''}</div></div>
+      <div class="end"><div class="big">${money(c.open)}</div><span class="tag amber">חשבונית</span></div></div>`;
+  };
+  const rows = [...mine.map(mineRow), ...inv.map(invRow)];
+  const split = mine.length && inv.length ? `<div class="m">רשמת ${money(mineSum)} · חשבוניות פתוחות ${money(invSum)}</div>` : '';
+  return `<section class="sec">
+    <div class="sec-h"><span class="ico amber">${icon('coin', 'xs')}</span><h2>חייבים לי</h2><span class="grow"></span><button class="link" data-act="newDebt">+ חייב חדש</button></div>
+    ${total ? `<div class="debt-sum"><div>סה״כ חייבים לך: <b>${money(total)}</b></div>${split}</div>` : ''}
+    <div class="list mt">${rows.length ? rows.join('') : '<div class="empty">אף אחד לא חייב לך כרגע. לקוח חייב לך כסף? לחץ "חייב חדש" ורשום אותו.</div>'}</div>
+    <p class="note">מה שרשמת: בסכום שכתבת. חשבוניות פתוחות: כולל מע״מ, כמו במורנינג, ויורדות מכאן כשהחשבונית נסגרת שם${inv.length ? ' (' + freshText() + ')' : ''}. תשלום שרושמים כאן לא נספר בהכנסות, כי ההכנסות באות ממורנינג.</p></section>`;
+}
+
 export function bizView(v, f = 'month') {
   const cur = monthKey(today());
   const m = bizMonthOf(v);
@@ -998,7 +1034,7 @@ export function bizView(v, f = 'month') {
       : income.notReady || !configured() || income.loaded
         ? 'החיבור למורנינג עוד לא הופעל. אחרי ההפעלה יופיעו כאן כל לקוחות השיווק וכמה הכנסת בכל חודש משני העסקים, והנתונים יתעדכנו לבד כל יום.'
         : 'טוען את ההכנסות…';
-    return head + `<section class="sec"><div class="empty"><b>עוד אין כאן נתונים</b>${msg}</div></section>`;
+    return head + `<section class="sec"><div class="empty"><b>עוד אין כאן נתונים</b>${msg}</div></section>` + debtsSec();
   }
   const docs = income.docs;
   const s = allIncome(m);
@@ -1025,6 +1061,7 @@ export function bizView(v, f = 'month') {
     <p class="note">כל לקוח שהייתה לו חשבונית בעסק השיווק ב־12 החודשים האחרונים. ממוצע = לחודשים שחויב בהם. לחיצה על לקוח מציגה את החשבוניות שלו.</p></section>`;
   return `${head}${bizPicker(m, cur)}
     <section class="sec">${secHead('כמה הכנסתי ' + inLabel, ['coin', 'green'])}${band}</section>
+    ${debtsSec()}
     ${cols(listSec, bizMonthsTable(docs, m, cur))}`;
 }
 
@@ -1050,6 +1087,49 @@ export function bizClientSheet(key) {
     </dl>
     <p class="note">הסכומים לפני מע״מ, כפי שהם במורנינג. מכאן רק רואים, ושום דבר לא משתנה במורנינג.</p>
     <div class="sec list" style="margin-top:10px">${rows}</div>`;
+}
+
+// One debtor: what is left, a payment, the details. A new debtor gets only the details.
+export function debtSheet(d) {
+  const x = d.id ? debtById(d.id) : null;
+  if (d.id && (!x || x.deleted)) return null;
+  const need = !String(d.name || '').trim() ? 'name' : !(+d.amount > 0) ? 'sum' : '';
+  const left = x ? leftOf(x) : 0;
+  const pay = +d.pay || 0;
+  const payNeed = !(pay > 0) ? 'pay' : pay > left ? 'payOver' : '';
+  const summary = x
+    ? `<dl class="kv" style="margin-top:6px"><dt>החוב</dt><dd>${money(x.amount)}</dd><dt>שילם</dt><dd>${money(paidOf(x))}</dd><dt>נשאר</dt><dd><b class="${left > 0 ? 'late-tx' : ''}">${left > 0 ? money(left) : 'שולם הכל'}</b></dd>${
+        x.phone ? `<dt>טלפון</dt><dd><a href="${telHref(x.phone)}" dir="ltr">${esc(fmtPhone(x.phone))}</a></dd>` : ''
+      }</dl>`
+    : '';
+  const payBlock =
+    x && left > 0
+      ? `<section class="sec">${secHead('שילם עכשיו', ['coin', 'green'])}
+      <div class="field"><label for="d_pay">כמה שילם</label>${chipsKV('pay', [[String(left), 'הכל: ' + money(left)]], String(d.pay ?? ''))}
+        <input id="d_pay" class="input" style="margin-top:8px" type="number" inputmode="numeric" data-draft="pay" value="${esc(d.pay ?? '')}" placeholder="או סכום אחר"></div>
+      <div class="field"><label for="d_payday">מתי שילם</label><input id="d_payday" class="input" type="date" data-draft="payDay" value="${esc(d.payDay || today())}"></div>
+      <div data-live="pay">${saveBtn('payDebt', x.id, payNeed, 'רישום התשלום')}</div></section>`
+      : '';
+  const history = x && (x.payments || []).length
+    ? `<section class="sec">${secHead('תשלומים שנרשמו', ['calendar', 'blue'])}<div class="list">${x.payments
+        .slice()
+        .sort((a, b) => (b.day || '').localeCompare(a.day || ''))
+        .map((p) => `<div class="row"><div class="main"><div class="t">${money(p.amount)}</div><div class="m">${esc(fmtDay(p.day, true))}</div></div></div>`)
+        .join('')}</div></section>`
+    : '';
+  return `<div class="grab"></div>
+    <div class="sheet-h"><h3>${x ? esc(x.name) : 'חייב חדש'}</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
+    ${x && x.what ? `<div class="sub" style="color:var(--muted)">${esc(x.what)}</div>` : ''}
+    ${summary}${payBlock}${history}
+    ${x ? `<section class="sec">${secHead('פרטים', ['edit', 'blue'])}` : ''}
+    <div class="field"><label for="d_name">שם הלקוח</label><input id="d_name" class="input" data-draft="name" value="${esc(d.name || '')}" autocomplete="off"></div>
+    <div class="field"><label for="d_amount">כמה הוא חייב ₪</label><input id="d_amount" class="input big" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount ?? '')}"></div>
+    <div class="field"><label for="d_what">על מה (לא חובה)</label><input id="d_what" class="input" data-draft="what" value="${esc(d.what || '')}" placeholder="למשל: ניהול קמפיינים נובמבר" autocomplete="off"></div>
+    <div class="field"><label for="d_since">מאיזה תאריך הוא חייב</label><input id="d_since" class="input" type="date" data-draft="since" value="${esc(d.since || today())}"></div>
+    <div class="field"><label for="d_phone">טלפון (לא חובה)</label><input id="d_phone" class="input" type="tel" inputmode="tel" data-draft="phone" value="${esc(d.phone || '')}" autocomplete="off"></div>
+    <div class="field"><label for="d_note">הערה (לא חובה)</label><textarea id="d_note" class="input" data-draft="note">${esc(d.note || '')}</textarea></div>
+    ${x ? `<button class="btn ghost danger" data-act="delDebt" data-id="${esc(x.id)}" style="margin-top:6px">מחיקה מרשימת החייבים</button></section>` : ''}
+    <div class="sticky-save" data-live="save">${saveBtn('saveDebt', x ? x.id : '', need, x ? 'שמירת הפרטים' : 'שמירה')}</div>`;
 }
 
 // On the numbers screen: one line with the whole month of all businesses, opening the full view.
@@ -1536,7 +1616,10 @@ function productField(c, d) {
 
 // A save button that is not ready yet says what is missing, and a tap on it jumps to that field
 // (a disabled button ignores taps, so it only looks faded).
-const NEED = { vat: 'חסר: עם מע״מ או בלי', amount: 'חסר: המחיר', paid: 'חסר: כמה שילם', over: 'הסכום ששילם גדול מהמחיר' };
+const NEED = {
+  vat: 'חסר: עם מע״מ או בלי', amount: 'חסר: המחיר', paid: 'חסר: כמה שילם', over: 'הסכום ששילם גדול מהמחיר',
+  name: 'חסר: השם', sum: 'חסר: כמה הוא חייב', pay: 'חסר: כמה שילם', payOver: 'יותר ממה שנשאר',
+};
 function saveBtn(act, id, need, label) {
   return need
     ? `<button class="btn primary off" data-act="${act}" data-id="${id}" data-need="${need}" aria-disabled="true">${NEED[need]}</button>`

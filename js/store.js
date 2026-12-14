@@ -21,6 +21,7 @@ const DEFAULT_CFG = {
   prices: {}, // usual price per problem type (older versions; the products list replaces it)
   products: [], // what he sells: name, price, VAT, advance, time and terms, typed in the settings
   productsAt: '', // when the products list last changed; the newest list wins between devices
+  debts: [], // clients who owe him money outside the release cases (debts.js), one cloud row each
   legacyCloudDone: false,
   demo: false,
 };
@@ -45,8 +46,8 @@ function read(key) {
 }
 
 // Demo mode shows sample data and never writes to this device or the cloud.
-export function loadDemo(cases, products = []) {
-  state.cfg = { ...DEFAULT_CFG, demo: true, products };
+export function loadDemo(cases, products = [], debts = []) {
+  state.cfg = { ...DEFAULT_CFG, demo: true, products, debts };
   state.cases = cases;
 }
 
@@ -176,7 +177,7 @@ export function setProducts(list) {
 }
 
 export function backupJson() {
-  return JSON.stringify({ app: 'release-manager', version: 4, at: nowIso(), cases: state.cases, products: state.cfg.products || [] }, null, 1);
+  return JSON.stringify({ app: 'release-manager', version: 4, at: nowIso(), cases: state.cases, products: state.cfg.products || [], debts: state.cfg.debts || [] }, null, 1);
 }
 
 // Accepts a backup from this version or from the old one.

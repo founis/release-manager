@@ -150,6 +150,28 @@ export function marketingClients(docs, m) {
     .sort((a, b) => b.month - a.month || b.prev - a.prev || (b.last || '').localeCompare(a.last || ''));
 }
 
+// Marketing invoices still open today, by client, the oldest first (for the debtors list). The same
+// documents and sums as "פתוח לתשלום". The loader re-reads only its last months (sync.from on), so
+// an open invoice dated before that may have been paid since: it is marked unsure.
+export function openInvoicesByClient(docs, sync) {
+  const from = (sync && sync.from) || '';
+  const by = new Map();
+  for (const d of docs || []) {
+    if (d.biz !== 'hm' || d.kind !== 'doc' || !isOpenDoc(d)) continue;
+    const k = clientKey(d);
+    if (!by.has(k)) by.set(k, { key: k, name: '', open: 0, n: 0, oldest: '', unsure: false });
+    const c = by.get(k);
+    if (!c.name && d.client) c.name = String(d.client).trim();
+    c.open += +d.opened;
+    c.n++;
+    if (d.date && (!c.oldest || d.date < c.oldest)) c.oldest = d.date;
+    if (from && d.date && d.date < from) c.unsure = true;
+  }
+  return [...by.values()]
+    .map((c) => ({ ...c, name: c.name || 'לקוח בלי שם' }))
+    .sort((a, b) => (a.oldest || '').localeCompare(b.oldest || ''));
+}
+
 // One client's documents, newest first, for the client card.
 export function clientDocs(docs, key) {
   return docs

@@ -5,6 +5,7 @@ import { state, setCfg, replaceAll, putMany, refresh, setPushHook, setProductsHo
 import { fromLegacy } from './model.js';
 import { nowIso } from './util.js';
 import { applyInbox } from './inbox.js';
+import { mergeDebts, rowOf, setDebtHook } from './debts.js';
 import { CLOUD_URL, CLOUD_KEY, authCall, sessionFrom, roleOf, LIN_SESSION_KEY } from './backend.js';
 
 export const cloud = { status: 'off', error: '' };
@@ -217,6 +218,12 @@ export async function pull() {
     } catch {
       // stays on this device; the next sync tries again
     }
+    // 4b. The debtors list (tab "שיווק"), on its own as well.
+    try {
+      await syncDebts();
+    } catch {
+      // stays on this device; the next sync tries again
+    }
     // 5. Forms that came in by themselves (website, Google forms). On its own too.
     try {
       await takeInbox();
@@ -316,6 +323,38 @@ async function syncProducts() {
   if (cloudAt > at) return takeCloudList(row);
   if (at > cloudAt) await upsertProducts();
 }
+
+// ---------- Debtors (table "settings", one row per debtor "debt-...") ----------
+// A row per debtor, never the whole list, so a debtor added from the computer is not wiped by a
+// phone that still holds the older list.
+
+async function upsertDebts(list) {
+  if (!list.length) return;
+  const res = await fetch(base() + '/rest/v1/settings', {
+    method: 'POST',
+    headers: await headers({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
+    body: JSON.stringify(list.map(rowOf)),
+  });
+  if (res.status === 401 || res.status === 403) throw Object.assign(new Error('login'), { login: true });
+  if (!res.ok) throw new Error('שמירת החייבים בענן נכשלה (' + res.status + ')');
+}
+
+async function syncDebts() {
+  const res = await fetch(base() + '/rest/v1/settings?select=id,data,updated_at&id=like.debt-*', { headers: await headers() });
+  if (!res.ok) return; // no access yet: the list stays on this device
+  const { list, send } = mergeDebts(await res.json());
+  setCfg({ debts: list });
+  refresh();
+  await upsertDebts(send);
+}
+
+setDebtHook((d) => {
+  if (!configured() || !currentSession()) return;
+  upsertDebts([d])
+    .then(() => setStatus('ok'))
+    // Not lost: the copy here is newer, so the next sync sends it again.
+    .catch((e) => setStatus(e.login ? 'login' : 'err', e.message));
+});
 
 let productsTimer = null;
 setProductsHook(() => {

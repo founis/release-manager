@@ -292,6 +292,10 @@ table.t td.n, table.t th.n { text-align: left; }
 .bars .b[data-act] { cursor: pointer; }
 @media (hover: hover) { .bars .b[data-act]:hover i { filter: brightness(.9); } }
 .note { font-size: 12.5px; color: var(--muted); margin: 8px 4px 0; }
+/* The debtors total in the tab "שיווק": one line, the split under it. */
+.debt-sum { margin: 0 4px 10px; font-size: 15px; }
+.debt-sum b { color: var(--late); }
+.debt-sum .m { color: var(--muted); font-size: 13px; }
 
 /* What was sold: today's line under the four numbers, the month arrows, the months table */
 .hero .sold {

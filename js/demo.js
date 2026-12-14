@@ -20,6 +20,13 @@ export const demoProducts = () => [
   { id: 'demo-page', name: 'עמוד עסקי', problem: 'עמוד עסקי', price: 1500, vat: false, plan: 'full', advance: 0, days: '', terms: '', lin: 0 },
 ];
 
+// Sample debtors for the tab "שיווק" (invented names, placeholder phones).
+export const demoDebts = () => [
+  { id: 'debt-demo1', name: 'סטודיו לוטם', phone: '0500000091', amount: 2400, what: 'ניהול קמפיינים נובמבר', since: addDays(today(), -24), note: '', payments: [{ day: addDays(today(), -6), amount: 800 }], updated_at: daysAgo(6) },
+  { id: 'debt-demo2', name: 'מאפיית הכיכר', phone: '', amount: 1200, what: 'דף נחיתה', since: addDays(today(), -9), note: 'אמר שמעביר עד סוף החודש', payments: [], updated_at: daysAgo(9) },
+  { id: 'debt-demo3', name: 'גלריה ישנה', phone: '', amount: 500, what: 'אחסון', since: addDays(today(), -60), note: '', payments: [{ day: addDays(today(), -40), amount: 500 }], updated_at: daysAgo(40) },
+];
+
 export function demoCases() {
   n = 0;
   const L = [];
