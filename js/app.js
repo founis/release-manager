@@ -512,9 +512,14 @@ const actions = {
     const fields = { name, amount: +d.amount, what: String(d.what || '').trim(), since: d.since || today(), phone: String(d.phone || '').trim(), note: String(d.note || '').trim() };
     const x = d.id ? debtById(d.id) : null;
     if (x) {
-      putDebt({ ...x, ...fields });
+      // A payment typed above and not yet recorded is recorded with the details, never dropped.
+      const pay = +d.pay || 0;
+      const next = { ...x, ...fields };
+      if (pay > 0 && pay > leftOf(next)) return showNeed('payOver');
+      if (pay > 0) next.payments = [...(x.payments || []), { day: d.payDay || today(), amount: pay }];
+      const n = putDebt(next);
       closeSheet();
-      toast('הפרטים של ' + name + ' נשמרו');
+      toast(pay > 0 ? 'נשמר, ונרשם תשלום של ' + money(pay) + (leftOf(n) > 0 ? '. נשאר ' + money(leftOf(n)) : '. שולם הכל') : 'הפרטים של ' + name + ' נשמרו');
     } else {
       const n = putDebt({ id: newDebtId(), ...fields, payments: [], by: 'app' });
       closeSheet();
