@@ -19,7 +19,7 @@ import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared
 import { income, monthIncome, marketingClients, clientDocs, incomeMonths, freshness, amountOf, isOpenDoc, hasData, missingRows, DOC_NAMES, openInvoicesByClient } from './income.js';
 import { openDebts, debtById, paidOf, leftOf } from './debts.js';
 
-export const VERSION = '4.13.0';
+export const VERSION = '4.13.1';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -693,6 +693,7 @@ export function moneyView(sel) {
     monthSeg +
     stats +
     missing +
+    debtsSec('money') +
     cols(
       section('לגבות עכשיו', due.map((c) => clientRow(c)), '', ['coin', 'red']) +
         section('לגבות בהמשך', later.map((c) => clientRow(c)), '', ['calendar', 'blue']),
@@ -989,16 +990,20 @@ function bizMonthsTable(docs, sel, cur) {
     <p class="note">מתחילת ${y}: <b>${money(ytd)}</b> לפני מע״מ. לחיצה על חודש מציגה אותו למעלה.</p></section>`;
 }
 
-// ---------- Who owes him money (tab "שיווק") ----------
-// The debtors he wrote down (in the app, or added for him from the computer), then the marketing
-// invoices still open in morning (the same sums as "פתוח לתשלום"). A payment written here is only
-// a note on the debt: the income figures come from morning alone.
-function debtsSec() {
+// ---------- Who owes him money (tabs "שיווק" and "כסף") ----------
+// The debtors he wrote down (in the app, or added for him from the computer): anyone, a client or a
+// friend, with only a name and a sum. In "שיווק" they come with the marketing invoices still open in
+// morning (the same sums as "פתוח לתשלום"); in "כסף" alone, with one line that leads to those
+// invoices. A payment written here is only a note on the debt: the income figures come from morning.
+function debtsSec(where = 'biz') {
+  const inBiz = where === 'biz';
   const mine = openDebts();
-  const inv = hasData() ? openInvoicesByClient(income.docs, income.sync) : [];
+  const allInv = hasData() ? openInvoicesByClient(income.docs, income.sync) : [];
+  const inv = inBiz ? allInv : [];
   const mineSum = mine.reduce((s, d) => s + leftOf(d), 0);
   const invSum = inv.reduce((s, c) => s + c.open, 0);
   const total = mineSum + invSum;
+  const otherSum = inBiz ? 0 : allInv.reduce((s, c) => s + c.open, 0);
   const mineRow = (d) => {
     const bits = [d.what, d.since ? 'מ־' + fmtDay(d.since) : '', paidOf(d) > 0 ? 'שילם ' + money(paidOf(d)) + ' מתוך ' + money(d.amount) : '']
       .filter(Boolean)
@@ -1020,8 +1025,13 @@ function debtsSec() {
   return `<section class="sec">
     <div class="sec-h"><span class="ico amber">${icon('coin', 'xs')}</span><h2>חייבים לי</h2><span class="grow"></span><button class="link" data-act="newDebt">+ חייב חדש</button></div>
     ${total ? `<div class="debt-sum"><div>סה״כ חייבים לך: <b>${money(total)}</b></div>${split}</div>` : ''}
-    <div class="list mt">${rows.length ? rows.join('') : '<div class="empty">אף אחד לא חייב לך כרגע. לקוח חייב לך כסף? לחץ "חייב חדש" ורשום אותו.</div>'}</div>
-    <p class="note">מה שרשמת: בסכום שכתבת. חשבוניות פתוחות: כולל מע״מ, כמו במורנינג, ויורדות מכאן כשהחשבונית נסגרת שם${inv.length ? ' (' + freshText() + ')' : ''}. תשלום שרושמים כאן לא נספר בהכנסות, כי ההכנסות באות ממורנינג.</p></section>`;
+    <div class="list mt">${rows.length ? rows.join('') : '<div class="empty">אף אחד לא חייב לך כרגע. מישהו חייב לך כסף, לקוח או חבר? לחץ "חייב חדש": מספיק שם וסכום.</div>'}</div>
+    ${otherSum ? `<button class="strip" data-act="goto" data-tab="biz" data-k="biz" data-v="${monthKey(today())}">${icon('briefcase', 'xs')}<span>ועוד חשבוניות שיווק פתוחות במורנינג: <b>${money(otherSum)}</b> כולל מע״מ</span>${icon('arrow', 'xs')}</button>` : ''}
+    <p class="note">${
+      inBiz
+        ? `מה שרשמת: בסכום שכתבת. חשבוניות פתוחות: כולל מע״מ, כמו במורנינג, ויורדות מכאן כשהחשבונית נסגרת שם${inv.length ? ' (' + freshText() + ')' : ''}. תשלום שרושמים כאן לא נספר בהכנסות, כי ההכנסות באות ממורנינג.`
+        : 'כל חוב שאינו שחרור: מספיק שם וסכום, בלי טלפון ובלי פתיחת לקוח. אותה רשימה מופיעה גם בלשונית שיווק. תשלום שרושמים כאן לא נספר בהכנסות.'
+    }</p></section>`;
 }
 
 export function bizView(v, f = 'month') {
@@ -1122,9 +1132,9 @@ export function debtSheet(d) {
     ${x && x.what ? `<div class="sub" style="color:var(--muted)">${esc(x.what)}</div>` : ''}
     ${summary}${payBlock}${history}
     ${x ? `<section class="sec">${secHead('פרטים', ['edit', 'blue'])}` : ''}
-    <div class="field"><label for="d_name">שם הלקוח</label><input id="d_name" class="input" data-draft="name" value="${esc(d.name || '')}" autocomplete="off"></div>
+    <div class="field"><label for="d_name">מי חייב לך</label><input id="d_name" class="input" data-draft="name" value="${esc(d.name || '')}" autocomplete="off"></div>
     <div class="field"><label for="d_amount">כמה הוא חייב ₪</label><input id="d_amount" class="input big" type="number" inputmode="numeric" data-draft="amount" value="${esc(d.amount ?? '')}"></div>
-    <div class="field"><label for="d_what">על מה (לא חובה)</label><input id="d_what" class="input" data-draft="what" value="${esc(d.what || '')}" placeholder="למשל: ניהול קמפיינים נובמבר" autocomplete="off"></div>
+    <div class="field"><label for="d_what">על מה (לא חובה)</label><input id="d_what" class="input" data-draft="what" value="${esc(d.what || '')}" placeholder="למשל: הלוואה, או ניהול קמפיינים נובמבר" autocomplete="off"></div>
     <div class="field"><label for="d_since">מאיזה תאריך הוא חייב</label><input id="d_since" class="input" type="date" data-draft="since" value="${esc(d.since || today())}"></div>
     <div class="field"><label for="d_phone">טלפון (לא חובה)</label><input id="d_phone" class="input" type="tel" inputmode="tel" data-draft="phone" value="${esc(d.phone || '')}" autocomplete="off"></div>
     <div class="field"><label for="d_note">הערה (לא חובה)</label><textarea id="d_note" class="input" data-draft="note">${esc(d.note || '')}</textarea></div>
