@@ -7,7 +7,7 @@ export const SITE_FORMS = [
   { slug: 'hacked', label: 'פייסבוק / אינסטגרם: חשבון נפרץ', problems: ['פייסבוק', 'אינסטגרם', 'עמוד עסקי'] },
   { slug: 'lost-access', label: 'פייסבוק / אינסטגרם: איבוד גישה', problems: ['פייסבוק', 'אינסטגרם', 'עמוד עסקי'] },
   { slug: 'whatsapp', label: 'וואטסאפ: חשבון חסום', problems: ['וואטסאפ נחסם', 'וואטסאפ נפרץ'] },
-  { slug: 'tiktok', label: 'טיקטוק: שחרור חשבון', problems: [] },
+  { slug: 'tiktok', label: 'טיקטוק: שחרור חשבון', problems: ['טיקטוק'] },
   { slug: 'meta-verification', label: 'אימות עסק במטא', problems: ['אימות עסק'] },
 ];
 export const formUrl = (f) => `${SITE}/form/${f.slug}/`;

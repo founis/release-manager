@@ -614,3 +614,108 @@ a.btn { text-decoration: none; }
 .row.sendform .actions { margin-top: 8px; }
 .row.sendform .t { white-space: normal; }
 a.btn { color: inherit; text-decoration: none; }
+
+/* ---------- 4.15: the platform is the first thing he sees ----------
+   One colour and one mark per platform, the same everywhere: the filter tiles, the lanes, the
+   small badge on each person. Everything around them stays quiet. */
+:root { --wa: #0f8f4c; --ig: #c22a78; --fb: #1a58d8; --g: #c8361f; --tt: #0c1a2c; --other: #66758a; --paper: #eff3f8; --line: #dbe2ec; }
+.pm { --p: var(--other); display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 11px; background: var(--p); color: #fff; font-style: normal; }
+.pm .svg { width: 20px; height: 20px; stroke-width: 2; }
+.pm.wa, .plat.wa, .lane.wa { --p: var(--wa); }
+.pm.ig, .plat.ig, .lane.ig { --p: var(--ig); }
+.pm.fb, .plat.fb, .lane.fb { --p: var(--fb); }
+.pm.g, .plat.g, .lane.g { --p: var(--g); }
+.pm.tt, .plat.tt, .lane.tt { --p: var(--tt); }
+.pm.other, .plat.other, .lane.other { --p: var(--other); }
+.tone.tt { background: var(--tt); }
+
+/* The person: initials, with the platform as a badge on the corner */
+.av { position: relative; width: 46px; height: 46px; border-radius: 15px; font-size: 16px; }
+.av.tt { background: #e5e9ef; color: #0c1a2c; }
+.av .pm { position: absolute; left: -5px; bottom: -5px; width: 21px; height: 21px; border-radius: 7px; box-shadow: 0 0 0 2px var(--surface); }
+.av .pm .svg { width: 13px; height: 13px; stroke-width: 2.4; }
+.sheet .av .pm { box-shadow: 0 0 0 2px #fff; }
+.row > .track { flex-basis: calc(100% - 58px); margin-inline-start: 58px; }
+.row { padding: 15px 16px; }
+.row .t { font-size: 16px; }
+.row.late::before, .row.warm::before { inset: 0 0 0 auto; width: 4px; border-radius: 0; }
+
+/* Filter by platform */
+.plats { display: flex; gap: 8px; margin: 16px -16px 0; padding: 2px 16px 6px; overflow-x: auto; scrollbar-width: none; scroll-padding: 16px; }
+.plats::-webkit-scrollbar { display: none; }
+.plat { --p: var(--other); position: relative; flex: 0 0 auto; min-width: 104px; padding: 12px 12px 11px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); text-align: right; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px 10px; }
+.plat b { justify-self: end; font-size: 24px; font-weight: 700; line-height: 1; }
+.plat .pn { grid-column: 1 / -1; grid-row: 2; font-size: 14px; font-weight: 500; }
+.plat .ph { position: absolute; top: -7px; left: 10px; padding: 1px 8px; border-radius: 9px; background: var(--late); color: #fff; font-size: 11.5px; font-weight: 600; line-height: 16px; }
+.plat.zero:not(.on) .pm { background: #e3e9f1; color: #66758a; }
+.plat.zero:not(.on) b { color: var(--faint); font-weight: 500; }
+.plat.on { background: var(--p); border-color: var(--p); color: #fff; }
+.plat.on .pm { background: rgba(255, 255, 255, .2); }
+.plat.on b { color: #fff; }
+
+/* A lane per platform */
+.lanes { display: grid; gap: 26px; margin-top: 22px; }
+.lane { --p: var(--other); min-width: 0; }
+.lane > header { display: flex; align-items: center; gap: 11px; padding: 0 2px 11px; }
+.lane h2 { margin: 0; font-size: 19px; font-weight: 700; line-height: 1.2; }
+.lane .n { font-size: 15px; color: var(--muted); }
+.lane .lh { margin-inline-start: auto; font-size: 13px; font-weight: 600; color: var(--late); }
+.lane .list { border-top: 3px solid var(--p); border-radius: 4px 4px var(--r-lg) var(--r-lg); }
+
+.tally .v { font-weight: 700; }
+.timer.late { background: var(--late); color: #fff; }
+
+@media (min-width: 640px) {
+  .plats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); margin-inline: 0; padding-inline: 0; overflow: visible; }
+}
+@media (min-width: 1024px) {
+  :root { --side: 264px; }
+  .app, .app[data-view="leads"]:not(:has(.cols)), .app[data-view="clients"] { max-width: 1480px; }
+  .app { padding-inline: 44px; }
+  .top { margin-inline: -44px; padding: 30px 44px 16px; background: rgba(239, 243, 248, .94); }
+  .top h1 { font-size: 36px; letter-spacing: -.02em; }
+  .top .sub { font-size: 15px; margin-top: 2px; }
+
+  .nav { background: #0c1a2c; border-left: 0; }
+  .brand { height: 84px; color: #fff; }
+  .brand .mark { background: var(--signal); }
+  .brand b { font-size: 17px; }
+  .brand small { color: rgba(255, 255, 255, .55); }
+  .nav-in { padding-top: 86px; gap: 3px; }
+  .nav button { height: 48px; font-size: 15.5px; color: rgba(255, 255, 255, .7); }
+  .nav button:hover { background: rgba(255, 255, 255, .07); color: #fff; }
+  .nav button.on { background: #fff; color: #0c1a2c; }
+  .nav :focus-visible { outline-color: #fff; }
+  .fab { top: 90px; width: calc(var(--side) - 36px); height: 52px; border-radius: 14px; box-shadow: none; }
+  .fab:hover { background: #3a70ff; }
+
+  .hero { background: linear-gradient(#12315f, #12315f); }
+  .plats { gap: 12px; margin-top: 18px; }
+  .plat { padding: 16px 18px 15px; border-radius: 18px; transition: border-color .15s; }
+  .plat:hover { border-color: var(--p); }
+  .plat b { font-size: 32px; }
+  .plat .pn { font-size: 15.5px; }
+  .plat .pm { width: 40px; height: 40px; border-radius: 13px; }
+  .plat .pm .svg { width: 23px; height: 23px; }
+  .lanes { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 30px 24px; align-items: start; margin-top: 28px; }
+  .cols { gap: 0 24px; }
+  .tally button { flex-direction: row; align-items: baseline; gap: 10px; padding: 14px 20px; }
+  .tally .v { font-size: 24px; }
+  .tally .k { font-size: 14.5px; }
+}
+@media (prefers-reduced-motion: reduce) { .plat { transition: none; } }
+/* The badge sits outside the initials, never over them */
+.av { padding: 0 0 5px 0; padding-inline-end: 5px; font-size: 15px; }
+.av .pm { left: -8px; bottom: -6px; width: 20px; height: 20px; }
+.plats { margin-top: 8px; padding-top: 10px; }
+@media (min-width: 1024px) {
+  .plats { margin-top: 12px; }
+  .hero .sold { width: calc(100% + 60px); margin: 0 -30px; padding: 15px 30px 17px; }
+}
+/* A wide screen: clients two in a row, so the release track stays readable */
+@media (min-width: 1360px) {
+  .app[data-view="clients"] .sec > .list:not(:has(> button)), .app[data-view="clients"] .sec.list:not(.empty) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--line); }
+  .app[data-view="clients"] .list > .row { background: var(--surface); border-bottom: 0; align-content: flex-start; }
+  .app[data-view="clients"] .list > .row:hover { background: #f9fbfd; }
+  .app[data-view="clients"] .list > .row:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}

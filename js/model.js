@@ -11,7 +11,18 @@ export const OPEN_STAGES = ['new', 'talking', 'quoted'];
 // Problem types are finer than the sheet's dropdown and are mapped when filling it.
 export const SOURCES = ['גוגל', 'פייסבוק / אינסטגרם', 'טיקטוק', 'אתר – לא ממומן', 'המלצה', 'לקוח חוזר', 'לא יודע'];
 export const CHANNELS = ['וואטסאפ', 'שיחה', 'טופס באתר', 'אחר'];
-export const PROBLEMS = ['וואטסאפ נחסם', 'וואטסאפ נפרץ', 'פייסבוק', 'אינסטגרם', 'עמוד עסקי', 'אימות עסק', 'גוגל / ג׳ימייל', 'אחר'];
+export const PROBLEMS = ['וואטסאפ נחסם', 'וואטסאפ נפרץ', 'פייסבוק', 'אינסטגרם', 'עמוד עסקי', 'אימות עסק', 'גוגל / ג׳ימייל', 'טיקטוק', 'אחר'];
+// The platform an inquiry belongs to: the inquiries screen is divided by it. A business page and a
+// business verification are both handled at Facebook. Anything not listed here is "אחר".
+export const PLATFORMS = [
+  { key: 'wa', name: 'וואטסאפ', problems: ['וואטסאפ נחסם', 'וואטסאפ נפרץ'] },
+  { key: 'ig', name: 'אינסטגרם', problems: ['אינסטגרם'] },
+  { key: 'fb', name: 'פייסבוק', problems: ['פייסבוק', 'עמוד עסקי', 'אימות עסק'] },
+  { key: 'g', name: 'גוגל', problems: ['גוגל / ג׳ימייל'] },
+  { key: 'tt', name: 'טיקטוק', problems: ['טיקטוק'] },
+  { key: 'other', name: 'אחר', problems: [] },
+];
+export const platformOf = (c) => (PLATFORMS.find((p) => p.problems.includes(c.problem)) || PLATFORMS[PLATFORMS.length - 1]).key;
 export const LOST_REASONS = ['יקר לו', 'לא ענה', 'הסתדר לבד', 'הלך למתחרה', 'לא רלוונטי', 'אחר'];
 // Reasons to really delete an inquiry. Anything else is "לא נסגר", which keeps it in the numbers.
 export const DROP_REASONS = ['ספאם או פרסומת', 'כפול, כבר קיים', 'טעות או בדיקה'];

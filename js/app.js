@@ -14,7 +14,7 @@ import { demoCases, demoProducts, demoFiles, demoIncome, demoDebts } from './dem
 import { debtById, newDebtId, putDebt, leftOf } from './debts.js';
 import { products, productById, productOf, productFor, amounts, firstPay, snapshot } from './products.js';
 
-const ui = { tab: 'today', leads: 'open', clients: 'process', numbers: 'month', biz: '', bizf: 'month', q: '' };
+const ui = { tab: 'today', leads: 'open', clients: 'process', numbers: 'month', biz: '', bizf: 'month', plat: 'all', cplat: 'all', q: '' };
 let sheet = null; // { kind, id, draft }
 // The quick tidy of inquiries with no next step. Kept apart from the sheet, so opening the
 // client form from it and coming back keeps the place, the skips and the undo list.
@@ -39,9 +39,9 @@ const TABS = [
 
 function viewHtml() {
   switch (ui.tab) {
-    case 'leads': return V.leadsView(ui.leads, ui.q);
+    case 'leads': return V.leadsView(ui.leads, ui.q, ui.plat);
     case 'forms': return V.formsView(ui.q);
-    case 'clients': return V.clientsView(ui.clients, ui.q);
+    case 'clients': return V.clientsView(ui.clients, ui.q, ui.cplat);
     case 'handled': return V.handledView(ui.q);
     case 'money': return V.moneyView(ui.month);
     case 'numbers': return V.numbersView(ui.numbers);
@@ -215,6 +215,7 @@ const PROBLEM_WORDS = {
   'עמוד עסקי': 'העמוד העסקי',
   'אימות עסק': 'אימות העסק',
   'גוגל / ג׳ימייל': 'חשבון הגוגל',
+  'טיקטוק': 'חשבון הטיקטוק',
 };
 
 // The quote in words: price, how it is paid, how long it takes and what happens if it fails.

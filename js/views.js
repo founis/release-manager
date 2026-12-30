@@ -8,7 +8,7 @@ import {
   monthKey, monthName, addDays, minutesSince,
 } from './util.js';
 import {
-  STAGES, SOURCES, CHANNELS, PROBLEMS, LOST_REASONS, DROP_REASONS, paid, owed, isOpen, isWon, inProcess, isDone,
+  PLATFORMS, platformOf, STAGES, SOURCES, CHANNELS, PROBLEMS, LOST_REASONS, DROP_REASONS, paid, owed, isOpen, isWon, inProcess, isDone,
   owedDays, owedDueDay, isDue, track, leadHeat, followupDue, needsNext, releaseFrom, paidEdit, inForms, FORM_LABEL,
   caseNo, personOf, caseState, personSizes, peopleOf, isRunning,
   periodStats, dayStats, monthStats, monthRange, prevMonth, nextMonth, closedDay, undated, activeMonths,
@@ -20,7 +20,7 @@ import { income, monthIncome, marketingClients, clientDocs, incomeMonths, freshn
 import { SITE_FORMS, formUrl, formLabel, formMessage, entryUrl, allForms } from './siteforms.js';
 import { openDebts, debtById, paidOf, leftOf } from './debts.js';
 
-export const VERSION = '4.14.0';
+export const VERSION = '4.15.0';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -36,11 +36,13 @@ const TONE = {
   'עמוד עסקי': 'biz',
   'אימות עסק': 'biz',
   'גוגל / ג׳ימייל': 'g',
+  'טיקטוק': 'tt',
 };
+const mark = (key, cls = '') => `<i class="pm ${key} ${cls}" aria-hidden="true">${icon('p' + key)}</i>`;
 function avatar(c) {
   const words = (c.name || '').trim().split(/\s+/).filter((w) => /^\p{L}/u.test(w));
   const ini = words.slice(0, 2).map((w) => w[0]).join('');
-  return `<span class="av ${TONE[c.problem] || ''}" aria-hidden="true">${ini ? esc(ini) : icon('phone', 'xs')}</span>`;
+  return `<span class="av ${TONE[c.problem] || ''}" aria-hidden="true">${ini ? esc(ini) : icon('phone', 'xs')}${mark(platformOf(c))}</span>`;
 }
 
 function quick(c) {
@@ -208,6 +210,28 @@ const tally = (k, items, current) =>
     )
     .join('')}</div>`;
 
+// The platforms, each with how many people are in it now and how many of them still wait for an
+// answer. A tap shows only that platform, a second tap shows all of them again.
+const platBar = (k, list, current, late = () => false) => {
+  const cells = PLATFORMS.map((p) => ({ ...p, all: list.filter((c) => platformOf(c) === p.key) })).filter((p) => p.all.length || p.key === current || p.key !== 'other');
+  return `<div class="plats" role="group" aria-label="סינון לפי פלטפורמה">${cells
+    .map((p) => {
+      const hot = p.all.filter(late).length;
+      const on = current === p.key;
+      return `<button class="plat ${p.key}${on ? ' on' : ''}${p.all.length ? '' : ' zero'}" data-act="filter" data-k="${k}" data-v="${on ? 'all' : p.key}" aria-pressed="${on}">${mark(p.key)}<span class="pn">${p.name}</span><b>${p.all.length}</b>${hot ? `<span class="ph">${hot} ${hot === 1 ? 'מחכה' : 'מחכות'}</span>` : ''}</button>`;
+    })
+    .join('')}</div>`;
+};
+// One lane per platform that has someone in it: side by side on a computer, one under the other on a phone.
+const lanes = (list, row, late = () => false) =>
+  `<div class="lanes">${PLATFORMS.map((p) => ({ ...p, all: list.filter((c) => platformOf(c) === p.key) }))
+    .filter((p) => p.all.length)
+    .map((p) => {
+      const hot = p.all.filter(late).length;
+      return `<section class="lane ${p.key}"><header>${mark(p.key)}<h2>${p.name}</h2><span class="n">${p.all.length}</span>${hot ? `<span class="lh">${hot === 1 ? 'אחת מחכה לתשובה' : hot + ' מחכות לתשובה'}</span>` : ''}</header><div class="list">${p.all.map((c) => row(c)).join('')}</div></section>`;
+    })
+    .join('')}</div>`;
+
 // A section heading for blocks that are not lists of people.
 const secHead = (title, ic) =>
   `<div class="sec-h">${ic ? `<span class="ico ${ic[1]}">${icon(ic[0], 'xs')}</span>` : ''}<h2>${title}</h2></div>`;
@@ -371,26 +395,27 @@ export function todayView() {
     <button class="sold" data-act="goto" data-tab="numbers" data-k="numbers" data-v="${monthKey(today())}">${icon('chart', 'xs')}<span>${soldLine(todaySales(visible()))}</span>${icon('arrow', 'xs')}</button>
   </section>`;
 
+  const collectSec = section('לגבות עכשיו', d.collect.map((c) => clientRow(c)), '', ['coin', 'red']);
+  const releaseSec = section('שחרורים', d.releases.map((c) => clientRow(c)), '', ['calendar', 'blue']);
   const people =
     section('מחכים לתשובה', d.waiting.map(leadRow), '', ['clock', 'red']) +
     section('מילאו טופס', d.forms.map(formRow), '', ['inbox', 'blue']) +
     section('לחזור אליהם', d.followups.map(leadRow), '', ['bell', 'amber']);
   const accounts =
-    section('שחרורים', d.releases.map((c) => clientRow(c)), '', ['calendar', 'blue']) +
-    section('לגבות עכשיו', d.collect.map((c) => clientRow(c)), '', ['coin', 'red']);
+    releaseSec + collectSec;
 
   const todo = todoHtml(d);
   return (
     header('היום') +
     hero +
-    (cols(people, accounts + todo) ||
+    ((people ? cols(people, accounts + todo) : cols(collectSec, releaseSec + todo)) ||
       `<div class="sec list empty"><b>אין משהו דחוף עכשיו</b>פנייה חדשה נכנסה? לחץ על "פנייה חדשה".</div>`)
   );
 }
 
 // ---------- פניות ----------
 
-export function leadsView(filter, q) {
+export function leadsView(filter, q, plat = 'all') {
   // Each person is in one place only: someone who filled the form moved on to the "טפסים" tab.
   const all = visible().filter((c) => !isWon(c) && !inForms(c));
   if (filter === 'form') filter = 'open';
@@ -412,7 +437,10 @@ export function leadsView(filter, q) {
     ) +
     `<div class="tally-foot">${formsN ? `<button class="pill warn" data-act="tab" data-tab="forms">מילאו טופס, בלשונית טפסים<span class="c">${formsN}</span></button>` : ''}${gone ? `<button class="pill" data-act="trash">נמחקו לאחרונה<span class="c">${gone}</span></button>` : ''}<button class="pill ${filter === 'lost' ? 'on' : ''}" data-act="filter" data-k="leads" data-v="lost" aria-pressed="${filter === 'lost'}">לא נסגרו<span class="c">${counts.lost}</span></button></div>` +
     (noNext && filter !== 'lost' && filter !== 'new' ? `<section class="sec"><div class="list">${tidyRow(noNext)}</div></section>` : '');
-  let list = all.filter((c) => (filter === 'open' ? isOpen(c) : step(c) === filter));
+  const inStep = all.filter((c) => (filter === 'open' ? isOpen(c) : step(c) === filter));
+  const isNew = (c) => c.stage === 'new';
+  const platName = (PLATFORMS.find((p) => p.key === plat) || {}).name;
+  const list = inStep.filter((c) => !platName || platformOf(c) === plat);
   const rank = { new: 0, talking: 1, quoted: 1 };
   list.sort((a, b) => {
     if (filter === 'lost') return (b.lost_at || '').localeCompare(a.lost_at || '');
@@ -428,18 +456,12 @@ export function leadsView(filter, q) {
     quoted: 'אין הצעות מחיר פתוחות.',
     lost: 'אין פניות שלא נסגרו.',
   }[filter];
-  // All open leads: the ones nobody answered yet, beside the ones still in a conversation.
-  const body =
-    filter === 'open'
-      ? cols(
-          section('מחכות לתשובה', list.filter((c) => c.stage === 'new').map(leadRow), '', ['clock', 'red']),
-          section('בטיפול', list.filter((c) => c.stage !== 'new').map(leadRow), '', ['bell', 'amber'])
-        )
-      : `<div class="sec list">${list.map(leadRow).join('')}</div>`;
+  // Divided by platform. Inside each one, whoever nobody answered yet comes first.
+  const body = lanes(list, leadRow, isNew);
   return (
     header('פניות', counts.new ? plural(counts.new, 'פנייה אחת מחכה לתשובה', 'פניות מחכות לתשובה') : 'כל הפניות טופלו') +
     searchBox(q) +
-    (q ? searchResults(q) : filters + (list.length ? body : `<div class="sec list empty">${empty}</div>`))
+    (q ? searchResults(q) : filters + platBar('plat', inStep, plat, isNew) + (list.length ? body : `<div class="sec list empty">${platName ? `אין כאן פניות של ${platName}. <button class="link" data-act="filter" data-k="plat" data-v="all">לכל הפלטפורמות</button>` : empty}</div>`))
   );
 }
 
@@ -503,7 +525,7 @@ export function formsView(q) {
 
 // ---------- לקוחות ----------
 
-export function clientsView(filter, q) {
+export function clientsView(filter, q, plat = 'all') {
   // A client whose account came back and who owes nothing moves to "תיקים שטופלו" (its own
   // tab), so this list holds only work still open: waiting for release, or money to collect.
   // "חסר מחיר" still lists handled ones too: without a price nobody knows if they paid in full.
@@ -542,6 +564,9 @@ export function clientsView(filter, q) {
       ? owedDays(b) - owedDays(a) || owed(b) - owed(a)
       : (b.closed_at || '').localeCompare(a.closed_at || '')
   );
+  const inFilter = list;
+  const byPlat = filter !== 'folders' && PLATFORMS.some((p) => p.key === plat);
+  if (byPlat) list = list.filter((c) => platformOf(c) === plat);
   const rows = filter === 'folders' ? folders.map(folderRow) : list.map((c) => clientRow(c));
   let body = `<div class="sec list">${rows.join('')}</div>`;
   if (filter === 'folders') {
@@ -573,7 +598,7 @@ export function clientsView(filter, q) {
     searchBox(q) +
     (q
       ? searchResults(q)
-      : filters + (rows.length ? body : `<div class="sec list empty">${filter === 'noprice' ? 'לכל הלקוחות יש מחיר.' : 'אין כאן לקוחות כרגע.'}</div>`))
+      : filters + (filter === 'folders' ? '' : platBar('cplat', inFilter, plat)) + (rows.length ? body : `<div class="sec list empty">${filter === 'noprice' ? 'לכל הלקוחות יש מחיר.' : 'אין כאן לקוחות כרגע.'}</div>`))
   );
 }
 
