@@ -22,7 +22,7 @@ import { SITE_FORMS, formUrl, formLabel, formMessage, allForms } from './sitefor
 import { office, entriesOf, entryHtml, threadHtml, unreadAll, unreadOf } from './office.js';
 import { openDebts, debtById, paidOf, leftOf } from './debts.js';
 
-export const VERSION = '4.20.2';
+export const VERSION = '4.21.0';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -75,7 +75,7 @@ export function trackHtml(c) {
   </div>`;
 }
 
-const meta = (...parts) => parts.filter(Boolean).map(esc).join('  ·  ');
+const meta = (...parts) => parts.filter(Boolean).map(esc).join(', ');
 
 // The inquiry number beside the name, in search results.
 const noMark = (c) => (caseNo(c) ? ` <span class="small">מס׳ ${caseNo(c)}</span>` : '');
@@ -133,6 +133,12 @@ function collectWhen(c) {
   return c.release ? 'לגבות בשחרור' : 'לגבות בשחרור, אין צפי';
 }
 
+// A closed client: when it ended and how long it took.
+function doneWords(c) {
+  const n = c.blocked_on && c.released_on ? daysBetween(c.blocked_on, c.released_on) : null;
+  return (c.case_closed ? 'נסגר ' : 'שוחרר ') + fmtDay(c.released_on) + (n > 0 ? ', אחרי ' + plural(n, 'יום', 'ימים') : '');
+}
+
 // Every client row says how much is left to collect, out of what, so a debt cannot hide.
 // In "לקוחות סגורים" (handled) the row also says whether Lin was paid for the case.
 function clientRow(c, handled, showNo) {
@@ -148,9 +154,9 @@ function clientRow(c, handled, showNo) {
   if (handled && +c.lin_cost > 0)
     right += `<div class="small ${linPaid(c) ? '' : 'late-tx'}">${linPaid(c) ? 'לין: שולם' : 'לשלם ללין ' + money(c.lin_cost)}</div>`;
   return `<div class="row ${due ? 'late' : ''}" role="button" tabindex="0" data-act="open" data-id="${c.id}">
-    ${avatar(c)}<div class="main">${nameLine(c, showNo)}<div class="m">${meta(c.problem, collectWhen(c))}</div></div>
+    ${avatar(c)}<div class="main">${nameLine(c, showNo)}<div class="m">${handled ? meta(c.problem, doneWords(c)) : meta(c.problem, collectWhen(c))}</div></div>
     <div class="end">${right}</div>
-    ${trackHtml(c)}
+    ${handled ? '' : trackHtml(c)}
   </div>`;
 }
 
@@ -221,7 +227,7 @@ const platBar = (k, list, current, late = () => false) => {
     .map((p) => {
       const hot = p.all.filter(late).length;
       const on = current === p.key;
-      return `<button class="plat ${p.key}${on ? ' on' : ''}${p.all.length ? '' : ' zero'}" data-act="filter" data-k="${k}" data-v="${on ? 'all' : p.key}" aria-pressed="${on}">${mark(p.key)}<span class="pn">${p.name}</span><b>${p.all.length}</b>${hot ? `<span class="ph">${hot} ${hot === 1 ? 'מחכה' : 'מחכות'}</span>` : ''}</button>`;
+      return `<button class="plat ${p.key}${on ? ' on' : ''}${p.all.length ? '' : ' zero'}${hot ? ' hot' : ''}" data-act="filter" data-k="${k}" data-v="${on ? 'all' : p.key}" aria-pressed="${on}" aria-label="${p.name}, ${p.all.length}">${mark(p.key)}<span class="pn">${p.name}</span><b>${p.all.length}</b></button>`;
     })
     .join('')}</div>`;
 };
@@ -360,17 +366,20 @@ function heroLine(d, collectSum) {
   return { say: 'הכל מטופל. אין משהו דחוף עכשיו.' };
 }
 
-// The line under the four numbers: what was sold and what came in today. A tap opens the numbers
-// screen on this month, with today's list on top.
-function soldLine(s) {
-  const sold = s.deals.length ? `נמכרו היום <b>${plural(s.deals.length, 'עסקה אחת', 'עסקאות')}</b> בשווי <b>${money(s.value)}</b>` : 'היום עוד לא נסגרה עסקה';
-  return sold + ` · נכנס היום <b>${money(flowAll().lines.reduce((a, l) => a + (l.day === today() ? l.sum : 0), 0))}</b>`;
-}
-
-// "נכנס החודש" on the home screen: the same figure as the income screen, and what it is made of.
-function inMonthCell() {
+// The four numbers of the home screen, in the order he works: what came in, what to collect, what is due.
+// Each opens the screen that explains it, and none repeats what the lists below already say.
+function homeNumbers(d, collectSum) {
   const s = flowOf(monthKey(today()));
-  return `<button data-act="goto" data-tab="flow" data-k="month" data-v="${s.m}"><span class="v">${money(s.total)}</span><span class="k">נכנס החודש</span><span class="d">שיווק ${money(s.kinds.mkt)}, שחרורים ${money(s.kinds.rel)}${s.kinds.site ? ', אתרים ' + money(s.kinds.site) : ''}</span>${s.before ? `<span class="d">${deltaOf(s.total, s.before.total)}לעומת אותו יום ב${monthName(prevMonth(s.m))}</span>` : ''}</button>`;
+  const day = today();
+  const inDay = flowAll().lines.reduce((a, l) => a + (l.day === day ? l.sum : 0), 0);
+  const sold = todaySales(visible());
+  const cell = (go, k, v, sub, hot) => `<button class="cell" ${go}><div class="k">${k}</div><div class="v ${hot ? 'late-tx' : ''}">${v}</div><div class="d">${sub}</div></button>`;
+  return `<div class="band b4 home">
+    ${cell(`data-act="goto" data-tab="flow" data-k="month" data-v="${s.m}"`, 'נכנס החודש', money(s.total), s.before ? deltaOf(s.total, s.before.total) + 'מול ' + monthName(prevMonth(s.m)) : 'מכל העסקים')}
+    ${cell(`data-act="goto" data-tab="numbers" data-k="numbers" data-v="${s.m}"`, 'נכנס היום', money(inDay), sold.deals.length ? plural(sold.deals.length, 'עסקה אחת נסגרה', 'עסקאות נסגרו') : 'לא נסגרה עסקה')}
+    ${cell('data-act="tab" data-tab="money"', 'לגבות מלקוחות', money(d.owedAll), collectSum ? money(collectSum) + ' כבר עכשיו' : 'שום דבר לא באיחור', collectSum)}
+    ${cell('data-act="tab" data-tab="clients"', 'שחרורים קרובים', d.releases.length, d.releases.some((c) => daysUntil(c.release) < 0) ? plural(d.releases.filter((c) => daysUntil(c.release) < 0).length, 'אחד עבר את התאריך', 'עברו את התאריך') : 'לפי התאריך הצפוי')}
+  </div>`;
 }
 
 // What to do most, one tap away.
@@ -399,20 +408,13 @@ export function todayView(q) {
   if (q) return header('היום') + searchBox(q) + searchResults(q);
   const d = todayData();
   const collectSum = d.collect.reduce((s, c) => s + owed(c), 0);
-  const lateLeads = d.waiting.filter((c) => leadHeat(c, state.cfg.alertMin) === 'late').length;
   const h = heroLine(d, collectSum);
-  const hero = `<section class="hero">
+  const hero = `<section class="hero"><div class="lead">
     <div class="hi">${greeting()}, ${esc(fmtDay(today(), true))}</div>
     <p class="say">${h.say}</p>
-    ${h.go || h.goAttrs ? `<button class="go" ${h.goAttrs || `data-act="open" data-id="${h.go.id}"`}>${h.goLabel}${icon('arrow', 'xs')}</button>` : ''}
-    <div class="kpis">
-      <button data-act="tab" data-tab="money" class="${collectSum ? 'hot' : ''}"><span class="v">${money(d.owedAll)}</span><span class="k">${collectSum ? 'כסף בחוץ, ' + money(collectSum) + ' לגבות עכשיו' : 'כסף בחוץ'}</span></button>
-      ${inMonthCell(d)}
-      <button data-act="tab" data-tab="leads" class="${lateLeads ? 'hot' : ''}"><span class="v">${d.waiting.length}</span><span class="k">מחכים לתשובה</span></button>
-      <button data-act="tab" data-tab="clients"><span class="v">${d.releases.length}</span><span class="k">שחרורים קרובים</span></button>
-    </div>
-    <button class="sold" data-act="goto" data-tab="numbers" data-k="numbers" data-v="${monthKey(today())}">${icon('chart', 'xs')}<span>${soldLine(todaySales(visible()))}</span>${icon('arrow', 'xs')}</button>
-  </section>`;
+    ${h.go || h.goAttrs ? `<button class="go" ${h.goAttrs || `data-act="open" data-id="${h.go.id}"`}>${h.goLabel}${icon('arrow', 'xs')}</button>` : ''}</div>
+    ${quickBar()}
+  </section>${homeNumbers(d, collectSum)}`;
 
   const collectSec = section('לגבות עכשיו', d.collect.map((c) => clientRow(c)), '', ['coin', 'red']);
   const releaseSec = section('שחרורים', d.releases.map((c) => clientRow(c)), '', ['calendar', 'blue']);
@@ -421,7 +423,7 @@ export function todayView(q) {
     section('מילאו טופס', d.forms.map(formRow), '', ['inbox', 'blue']) +
     section('לחזור אליהם', d.followups.map(leadRow), '', ['bell', 'amber']);
   const accounts =
-    releaseSec + collectSec;
+    collectSec + releaseSec;
 
   const todo = todoHtml(d);
   const news = linNews();
@@ -429,7 +431,6 @@ export function todayView(q) {
     header('היום') +
     searchBox(q) +
     hero +
-    quickBar() +
     ((news + people ? cols(news + people, accounts + todo) : cols(collectSec, releaseSec + todo)) ||
       `<div class="sec list empty"><b>אין משהו דחוף עכשיו</b>פנייה חדשה נכנסה? לחץ על "פנייה חדשה".</div>`) +
     flowChart('')
@@ -640,9 +641,7 @@ export function handledView(q) {
   const linOpen = list.filter((c) => +c.lin_cost > 0 && !linPaid(c));
   const unpriced = list.filter((c) => !(+c.amount > 0)).length;
   const body = list.length
-    ? `<p class="note">לקוחות שהחשבון שלהם שוחרר ואין להם חוב פתוח. לקוח ששוחרר ועוד חייב נשאר ב"לקוחות" תחת "נשאר לגבות", ועובר לכאן כשהוא משלם הכול.${
-        unpriced ? ' ' + (unpriced === 1 ? 'לאחד מהם חסר מחיר' : 'ל־' + unpriced + ' מהם חסר מחיר') + ', אז לא ידוע אם שילמו הכול.' : ''
-      }</p>` +
+    ? (unpriced ? `<p class="note">${unpriced === 1 ? 'לתיק אחד חסר מחיר' : 'ל־' + unpriced + ' תיקים חסר מחיר'}, אז לא ידוע אם שולם הכול.</p>` : '') +
       months
         .map((m) =>
           section(
@@ -849,9 +848,12 @@ export function moneyView() {
     cols(
       section('לגבות עכשיו', due.map((c) => clientRow(c)), '', ['coin', 'red']) +
         section('לגבות בהמשך', later.map((c) => clientRow(c)), '', ['calendar', 'blue']),
-      debtsSec() +
-        section('חשבוניות של לין לתשלום', invRows, '', ['clip', 'amber']) +
-        section('לשלם ללין' + (linOpen.length ? ' · ' + money(linOpen.reduce((s, c) => s + +c.lin_cost, 0)) : ''), linRows, '', ['coin', 'amber'])
+      debtsSec()
+    ) +
+    cols(
+      section('חשבוניות של לין לתשלום', invRows, '', ['clip', 'amber']),
+
+      section('לשלם ללין' + (linOpen.length ? ': ' + money(linOpen.reduce((s, c) => s + +c.lin_cost, 0)) : ''), linRows, '', ['coin', 'amber'])
     ) +
     ''
   );
@@ -886,7 +888,7 @@ function periodPicker(p) {
     `<button class="${on ? 'on' : ''}" data-act="filter" data-k="numbers" data-v="${v}" aria-pressed="${on}">${label}</button>`;
   return `<div class="seg pnav" role="group" aria-label="בחירת תקופה">
     <button class="arr" data-act="filter" data-k="numbers" data-v="${prev}" aria-label="החודש הקודם: ${monthFull(prev)}">${icon('chevR', 'sm')}</button>
-    ${chip(m, p.m ? (p.m === p.cur ? 'החודש · ' + monthName(m) : monthFull(m)) : 'החודש', !!p.m)}
+    ${chip(m, p.m ? (p.m === p.cur ? 'החודש, ' + monthName(m) : monthFull(m)) : 'החודש', !!p.m)}
     <button class="arr" ${next ? `data-act="filter" data-k="numbers" data-v="${next}" aria-label="החודש הבא: ${monthFull(next)}"` : 'disabled aria-label="אין חודש הבא"'}>${icon('chevL', 'sm')}</button>
     ${chip('90', '90 יום', !p.m && p.from !== '2000-01-01')}${chip('all', 'הכל', !p.m && p.from === '2000-01-01')}
   </div>`;
@@ -925,7 +927,7 @@ function todayCard(all) {
   return `<section class="sec">${secHead('היום, ' + esc(fmtDay(today(), true)), ['today', 'green'])}
     <div class="band b3">
       <div class="cell"><div class="v">${s.deals.length}</div><div class="k">${s.deals.length === 1 ? 'עסקה נסגרה' : 'עסקאות נסגרו'}</div>${s.deals.length ? `<div class="d">בשווי ${money(s.value)}</div>` : ''}</div>
-      <div class="cell"><div class="v">${money(s.income)}</div><div class="k">נכנס היום</div>${s.pays.length ? `<div class="d">${plural(s.pays.length, 'תשלום אחד', 'תשלומים')}</div>` : ''}</div>
+      <div class="cell"><div class="v">${money(s.income)}</div><div class="k">שולם היום על שחרורים</div>${s.pays.length ? `<div class="d">${plural(s.pays.length, 'תשלום אחד', 'תשלומים')}</div>` : ''}</div>
       <div class="cell"><div class="v">${s.releases.length}</div><div class="k">${s.releases.length === 1 ? 'חשבון שוחרר' : 'חשבונות שוחררו'}</div></div>
     </div>
     ${rows.length ? `<div class="list mt">${rows.join('')}</div>` : '<p class="note">היום עוד לא נסגרה עסקה ולא נרשם תשלום.</p>'}
@@ -997,7 +999,7 @@ export function numbersView(period) {
       : `<div class="sec list empty"><b>אין פניות ${p.inLabel}</b>כשתרשום פניות, תראה כאן כמה הפכו ללקוחות ומאיפה הן הגיעו.</div>`;
 
   // The deals of the period, newest first, and the accounts released in it.
-  const dealsTitle = (p.m ? (p.m === p.cur ? 'העסקאות של החודש' : 'העסקאות של ' + monthLabel(p.m)) : 'העסקאות ' + p.inLabel) + (s.value ? ' · ' + money(s.value) : '');
+  const dealsTitle = (p.m ? (p.m === p.cur ? 'העסקאות של החודש' : 'העסקאות של ' + monthLabel(p.m)) : 'העסקאות ' + p.inLabel) + (s.value ? ': ' + money(s.value) : '');
   const deals = s.deals.length
     ? section(dealsTitle, s.deals.map((c) => dealRow(c, 'נסגרה ' + fmtDay(closedDay(c)))), '', ['coin', 'green'])
     : `<div class="sec list empty"><b>לא נסגרו עסקאות ${p.inLabel}</b>עסקה נספרת ביום שבו הפנייה הפכה ללקוח.</div>`;
@@ -1077,7 +1079,7 @@ function bizPicker(m, cur) {
   const next = m < cur ? nextMonth(m) : null;
   return `<div class="seg pnav" role="group" aria-label="בחירת חודש">
     <button class="arr" data-act="filter" data-k="biz" data-v="${prev}" aria-label="החודש הקודם: ${monthFull(prev)}">${icon('chevR', 'sm')}</button>
-    <button class="on" data-act="filter" data-k="biz" data-v="${m}" aria-pressed="true">${m === cur ? 'החודש · ' + monthName(m) : monthFull(m)}</button>
+    <button class="on" data-act="filter" data-k="biz" data-v="${m}" aria-pressed="true">${m === cur ? 'החודש, ' + monthName(m) : monthFull(m)}</button>
     <button class="arr" ${next ? `data-act="filter" data-k="biz" data-v="${next}" aria-label="החודש הבא: ${monthFull(next)}"` : 'disabled aria-label="אין חודש הבא"'}>${icon('chevL', 'sm')}</button>
     ${m !== cur ? `<button data-act="filter" data-k="biz" data-v="${cur}">חזרה לחודש הזה</button>` : ''}
   </div>`;
@@ -1125,18 +1127,12 @@ function allIncome(m) {
 // morning (the same sums as "פתוח לתשלום"); in "כסף" alone, with one line that leads to those
 // invoices. A payment written here is only a note on the debt: the income figures come from morning.
 function debtsSec() {
-  const inBiz = true;
   const mine = openDebts();
-  const allInv = hasData() ? openInvoicesByClient(income.docs, income.sync) : [];
-  const inv = inBiz ? allInv : [];
-  const mineSum = mine.reduce((s, d) => s + leftOf(d), 0);
-  const invSum = inv.reduce((s, c) => s + c.open, 0);
-  const total = mineSum + invSum;
-  const otherSum = inBiz ? 0 : allInv.reduce((s, c) => s + c.open, 0);
+  const inv = hasData() ? openInvoicesByClient(income.docs, income.sync) : [];
   const mineRow = (d) => {
     const bits = [d.what, d.since ? 'מ־' + fmtDay(d.since) : '', paidOf(d) > 0 ? 'שילם ' + money(paidOf(d)) + ' מתוך ' + money(d.amount) : '']
       .filter(Boolean)
-      .join(' · ');
+      .join(', ');
     return `<div class="row" role="button" tabindex="0" data-act="debt" data-id="${esc(d.id)}">
       <span class="av" aria-hidden="true">${esc(initials(d.name)) || icon('people', 'xs')}</span>
       <div class="main"><div class="t">${esc(d.name)}</div><div class="m">${esc(bits)}</div></div>
@@ -1150,17 +1146,10 @@ function debtsSec() {
       <div class="end"><div class="big">${money(c.open)}</div><span class="tag amber">חשבונית</span></div></div>`;
   };
   const rows = [...mine.map(mineRow), ...inv.map(invRow)];
-  const split = mine.length && inv.length ? `<div class="m">רשמת ${money(mineSum)} · חשבוניות פתוחות ${money(invSum)}</div>` : '';
   return `<section class="sec">
-    <div class="sec-h"><span class="ico amber">${icon('coin', 'xs')}</span><h2>חייבים לי</h2><span class="grow"></span><button class="link" data-act="newDebt">+ חייב חדש</button></div>
-    ${total ? `<div class="debt-sum"><div>סה״כ חייבים לך: <b>${money(total)}</b></div>${split}</div>` : ''}
-    <div class="list mt">${rows.length ? rows.join('') : '<div class="empty">אף אחד לא חייב לך כרגע. מישהו חייב לך כסף, לקוח או חבר? לחץ "חייב חדש": מספיק שם וסכום.</div>'}</div>
-    ${otherSum ? `<button class="strip" data-act="goto" data-tab="biz" data-k="biz" data-v="${monthKey(today())}">${icon('briefcase', 'xs')}<span>ועוד חשבוניות שיווק פתוחות במורנינג: <b>${money(otherSum)}</b> כולל מע״מ</span>${icon('arrow', 'xs')}</button>` : ''}
-    <p class="note">${
-      inBiz
-        ? `מה שרשמת: בסכום שכתבת. חשבוניות פתוחות: כולל מע״מ, כמו במורנינג, ויורדות מכאן כשהחשבונית נסגרת שם${inv.length ? ' (' + freshText() + ')' : ''}. תשלום שרושמים כאן לא נספר בהכנסות, כי ההכנסות באות ממורנינג.`
-        : 'כל חוב שאינו שחרור: מספיק שם וסכום, בלי טלפון ובלי פתיחת לקוח. אותה רשימה מופיעה גם בלשונית שיווק. תשלום שרושמים כאן לא נספר בהכנסות.'
-    }</p></section>`;
+    <div class="sec-h"><span class="ico amber">${icon('coin', 'xs')}</span><h2>חשבוניות פתוחות וחובות</h2><span class="n">${rows.length || ''}</span><span class="grow"></span><button class="link" data-act="newDebt">+ חייב חדש</button></div>
+    <div class="list">${rows.length ? rows.join('') : '<div class="empty">אין חשבוניות פתוחות או חובות. מישהו חייב לך כסף? לחץ "חייב חדש": מספיק שם וסכום.</div>'}</div>
+    ${inv.length ? '<p class="note">חשבונית יורדת מכאן כשהיא נסגרת בחשבונית ירוקה.</p>' : ''}</section>`;
 }
 
 export function bizView(v, f = 'month') {

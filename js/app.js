@@ -40,6 +40,9 @@ const TABS = [
   ['numbers', 'ביצועים', 'chart'],
 ];
 
+// A phone shows these and "עוד"; a computer shows all.
+const PHONE = ['today', 'leads', 'forms', 'clients', 'flow'];
+
 // The search is on every screen, at the top.
 function viewHtml() {
   return V.withSearch(screenHtml(), ui.q);
@@ -184,12 +187,11 @@ function renderNav() {
   const waiting = visible().filter((c) => c.stage === 'new').length;
   const forms = V.formsCount();
   const dots = { today: unreadAll().length, leads: waiting, forms };
-  // A phone shows four tabs and "עוד"; a computer shows them all.
-  const extra = TABS.slice(4).some(([k]) => k === ui.tab);
+  const extra = !PHONE.includes(ui.tab);
   // The name block shows only on a computer, where the tabs become a side column.
   $('#nav').innerHTML = `<div class="brand"><img class="mark" src="logo.png" alt=""><span><b>CyberGuard</b><small>${state.cfg.demo ? 'נתוני הדגמה' : 'מנהל השחרורים'}</small></span></div><div class="nav-in">${TABS.map(
     ([k, l, ic, short], i) =>
-      `${i === 0 ? '<p class="navh">עבודה שוטפת</p>' : i === 5 ? '<p class="navh">כסף ונתונים</p>' : ''}<button class="${ui.tab === k ? 'on' : ''}${i > 3 ? ' more' : ''}" data-act="tab" data-tab="${k}" aria-label="${l}"${ui.tab === k ? ' aria-current="page"' : ''}>${
+      `${i === 0 ? '<p class="navh">עבודה שוטפת</p>' : i === 5 ? '<p class="navh">כסף ונתונים</p>' : ''}<button class="${ui.tab === k ? 'on' : ''}${PHONE.includes(k) ? '' : ' more'}" data-act="tab" data-tab="${k}" aria-label="${l}"${ui.tab === k ? ' aria-current="page"' : ''}>${
         dots[k] ? `<span class="dot${k !== 'leads' ? ' blue' : ''}">${dots[k]}</span>` : ''
       }${icon(ic)}${short ? `<span class="lf">${l}</span><span class="ls">${short}</span>` : `<span>${l}</span>`}</button>`
   ).join('')}<button class="morebtn${extra ? ' on' : ''}" data-act="more">${icon('more')}<span>עוד</span></button></div>${navFoot()}`;
@@ -223,7 +225,7 @@ function sheetHtml() {
     case 'bizclient': return V.bizClientSheet(d.key);
     case 'debt': return V.debtSheet(d);
     case 'incomekey': return V.incomeKeySheet();
-    case 'more': return `<div class="grab"></div><div class="sheet-h"><h3>עוד</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div><div class="moregrid">${TABS.slice(4)
+    case 'more': return `<div class="grab"></div><div class="sheet-h"><h3>עוד</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div><div class="moregrid">${TABS.filter(([k]) => !PHONE.includes(k))
       .map(([k, l, ic]) => `<button data-act="tab" data-tab="${k}">${icon(ic)}<span>${l}</span></button>`)
       .join('')}<button data-act="settings">${icon('gear')}<span>הגדרות</span></button></div>`;
   }

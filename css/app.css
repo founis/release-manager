@@ -1051,3 +1051,44 @@ body.lin .tally.t5 button:last-child { grid-column: auto / -1; }
 .chk[open] summary p::after { content: ' הסתרת הרשימה'; }
 @media (max-width: 1023px) { .app[data-view="flow"] ~ .fab, .app[data-view="money"] ~ .fab, .app[data-view="biz"] ~ .fab { display: none; } }
 @media (max-width: 639px) { .sec-h:has(.legend2) { flex-wrap: wrap; } .legend2 { width: 100%; font-size: 12px; } .legend2 .sw:not(:first-child) { margin-inline-start: 8px; } .ychart em { font-size: 10px; } }
+
+/* 4.21: the same number strip on every screen, one order: what needs doing first, details after. */
+.band .cell .k { margin-bottom: 1px; }
+.band button.cell .d { color: var(--muted); }
+.band button.cell:hover { background: #faf9fe; }
+.band.home { margin-top: 16px; }
+.hero { display: grid; gap: 14px; align-items: end; }
+.hero .go { margin-top: 12px; }
+.qbar { margin: 0; }
+.qbar button { min-height: 44px; flex-direction: row; gap: 7px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; color: var(--ink); font-weight: 500; font-size: 13.5px; padding: 6px 8px; }
+.qbar button .svg { color: var(--signal); }
+.qbar button:hover { background: var(--signal-bg); }
+.plat.hot:not(.on) b { color: var(--late); }
+.app .row > .end { min-width: 92px; }
+@media (min-width: 1024px) {
+  .hero { grid-template-columns: 1fr auto; }
+  .qbar { display: flex; gap: 8px; }
+  .qbar button { padding: 0 16px; font-size: 14.5px; }
+  .app[data-view="clients"] .row:has(> .track) { grid-template-columns: auto minmax(170px, 1.1fr) minmax(220px, 1.6fr) 150px; }
+}
+@media (max-width: 1023px) {
+  .fab { width: 56px; height: 56px; padding: 0; justify-content: center; border-radius: 50%; }
+  .fab span { display: none; }
+  .app[data-view="handled"] ~ .fab, .app[data-view="numbers"] ~ .fab, .app[data-view="forms"] ~ .fab { display: none; }
+}
+@media (max-width: 639px) {
+  .plats { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin-inline: 0; padding-inline: 0; }
+  .plat { min-width: 0; padding: 9px 6px; display: flex; flex-direction: column; gap: 6px; border-radius: 12px; }
+  .plat .pn { display: none; }
+  .plat .pm { width: 30px; height: 30px; border-radius: 9px; }
+  .plat .pm .svg { width: 17px; height: 17px; }
+  .plat b { justify-self: center; font-size: 18px; }
+  .top h1 { font-size: 24px; }
+}
+.band .cell, .band button.cell { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; }
+.band .cell .k { order: -1; }
+@media (max-width: 639px) {
+  .qbar button { white-space: nowrap; padding: 6px 4px; gap: 5px; font-size: 13px; }
+  .qbar button .svg { width: 16px; height: 16px; }
+  .row[data-act="open"] .main .m { white-space: normal; overflow: visible; }
+}
