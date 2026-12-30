@@ -33,7 +33,7 @@ function cgf_income_sync(){ if(get_transient('cgf_inc_lock')) throw new Exceptio
 add_action('cgf_hourly',function(){ $m=cgf_income_meta(); if(cgf_morning_key()&&strtotime($m['at']??'2000-01-01')<time()-6*HOUR_IN_SECONDS) try{ cgf_income_sync(); }catch(\Throwable $e){} });
 function cgf_income_api($p,$post,$in){
 	$out=function(){ $m=cgf_income_meta(); return ['at'=>$m['at']??null,'from'=>$m['from']??'','to'=>$m['to']??'','err'=>$m['err']??'','key'=>(bool)cgf_morning_key()]; };
-	if($p==='income'&&!$post){ $m=$out(); if(($in['since']??'')!==''&&$in['since']===$m['at']) cgf_api_out($m+['same'=>true]); cgf_api_out($m+['open'=>cgf_income_meta()['open']??[],'docs'=>array_values(cgf_income_docs())]); }
+	if($p==='income'&&!$post){ $m=$out(); if(($in['since']??'')!==''&&$in['since']===$m['at']) cgf_api_out($m+['same'=>true]); cgf_api_out($m+['open'=>cgf_income_meta()['open']??[],'docs'=>array_values(cgf_income_docs()),'extra'=>json_decode((string)cgf_unseal(get_option('cgf_income_extra')),true)]); }
 	if($p==='income-sync'&&$post){ try{ $n=cgf_income_sync(); }catch(\Throwable $e){ cgf_api_out(['error'=>$e->getMessage()],400); } cgf_api_out($out()+['count'=>$n]); }
 	if($p==='income-key'&&$post){ $id=trim((string)($in['id']??'')); $s=trim((string)($in['secret']??'')); if($id===''||$s===''||strlen($id)>200||strlen($s)>400) cgf_api_out(['error'=>'צריך להדביק גם את המזהה וגם את הסוד'],400);
 		try{ $n=cgf_income_fetch(['id'=>$id,'secret'=>$s]); }catch(\Throwable $e){ cgf_api_out(['error'=>$e->getMessage()],400); } update_option('cgf_morning',cgf_seal(wp_json_encode(['id'=>$id,'secret'=>$s])),false); cgf_api_out($out()+['count'=>$n]); }

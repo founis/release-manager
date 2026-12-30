@@ -20,9 +20,38 @@ export function mergeIncome(b, f) {
   if (!f || !f.at) return { docs: b.docs, sync: b.sync };
   const by = new Map(b.docs.map((d) => [d.id, d]));
   for (const d of f.docs || []) by.set(d.id, d);
+  addPays(by, f.extra);
   const open = new Set(f.open || []);
   const docs = [...by.values()].map((d) => (d.biz === 'hm' && +d.status === 0 && +d.opened > 0 && !open.has(d.id) ? { ...d, status: 1, opened: 0 } : d));
   return { docs, sync: { ...(b.sync || {}), at: f.at, to: f.to, from: '', rows: 0 } };
+}
+// The older documents were copied without how they were paid and for what. The server keeps that part
+// packed, by document number: [texts, per type: number steps, text of each, payments that are not one
+// card payment on the day of the document], and the receipts the copy never had.
+function addPays(by, x) {
+  if (!x) return;
+  const [texts, groups, add] = x;
+  const no = new Map([...by.values()].map((d) => [d.biz + d.type + '-' + +d.number, d]));
+  const day = (n) => '20' + String(n).slice(0, 2) + '-' + String(n).slice(2, 4) + '-' + String(n).slice(4, 6);
+  for (const [k, g] of Object.entries(groups)) {
+    const biz = k[0] === 'h' ? 'hm' : 'sf';
+    let n = 0;
+    g.n.forEach((step, i) => {
+      n += step;
+      const d = no.get(biz + k.slice(1) + '-' + n);
+      if (!d || d.pay) return;
+      const p = g.p[n];
+      const paid = [320, 400].includes(+d.type);
+      const pay = !paid ? undefined : Array.isArray(p) ? p.map(([a, w, s]) => [day(a), w, s]) : [[d.date, p === undefined ? 3 : p, Math.round((+d.ex_vat + +d.vat) * 100) / 100]];
+      by.set(d.id, { ...d, what: texts[g.w[i]] || '', ...(pay && { pay }) });
+    });
+  }
+  for (const [n, date, ref, w, pay] of add) {
+    const of = no.get('hm320-' + ref) || no.get('hm305-' + ref);
+    if (!of || no.has('hm400-' + n)) continue;
+    const id = 'r' + n;
+    by.set(id, { id, kind: 'doc', biz: 'hm', type: 400, number: String(n), date: day(date), status: 1, client_id: of.client_id, client: of.client, client_tax: of.client_tax, ex_vat: 0, vat: 0, opened: 0, internal: !!of.internal, what: texts[w] || '', pay: pay.map(([a, y, s]) => [a ? day(a) : day(date), y, s]) });
+  }
 }
 async function loadFresh() {
   if (!server) return;
