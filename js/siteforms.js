@@ -1,7 +1,8 @@
-// The questionnaires on cyberguard.co.il (WordPress plugin "CyberGuard Forms"): their addresses,
+// The questionnaires at app.cyberguard.co.il/form/ (WordPress plugin "CyberGuard Forms"): their addresses,
 // and the filled ones as they are kept on a case (case.forms, newest first). The files (license,
 // passport, screenshots) and the ID number stay on the site, and open there with his login.
 const SITE = 'https://cyberguard.co.il';
+const APP = 'https://app.cyberguard.co.il';
 export const SITE_FORMS = [
   { slug: 'disabled', label: 'פייסבוק / אינסטגרם: חשבון הושבת', problems: ['פייסבוק', 'אינסטגרם', 'עמוד עסקי'] },
   { slug: 'hacked', label: 'פייסבוק / אינסטגרם: חשבון נפרץ', problems: ['פייסבוק', 'אינסטגרם', 'עמוד עסקי'] },
@@ -10,7 +11,7 @@ export const SITE_FORMS = [
   { slug: 'tiktok', label: 'טיקטוק: שחרור חשבון', problems: ['טיקטוק'] },
   { slug: 'meta-verification', label: 'אימות עסק במטא', problems: ['אימות עסק'] },
 ];
-export const formUrl = (f) => `${SITE}/form/${f.slug}/`;
+export const formUrl = (f) => `${APP}/form/${f.slug}/`;
 export const formLabel = (slug) => (SITE_FORMS.find((f) => f.slug === slug) || {}).label || 'שאלון';
 export const formsFor = (problem) => SITE_FORMS.filter((f) => f.problems.includes(problem));
 export const formMessage = (f, name = '') =>

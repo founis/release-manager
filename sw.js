@@ -1,6 +1,6 @@
 /* Service worker: the newest version from the network first, the saved copy when offline.
    (The old cache-first worker kept serving stale pages after an update.) */
-const CACHE = 'rm4-40';
+const CACHE = 'rm4-41';
 const SHELL = [
   './', 'index.html', 'manifest.json', 'icon.png', 'css/app.css',
   'js/app.js', 'js/util.js', 'js/model.js', 'js/store.js', 'js/cloud.js', 'js/views.js',
@@ -24,6 +24,8 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+  // The client questionnaires share this address but are not part of the app.
+  if (url.pathname.startsWith('/form')) return;
   // Never cache the database or sign-in.
   if (url.hostname.endsWith('supabase.co')) return;
   const isFont = url.hostname.includes('fonts.g');
