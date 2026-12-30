@@ -140,7 +140,7 @@ export function demoIncome() {
     no++;
     rows.push({
       id: 'demo-' + biz + '-' + no,
-      data: { kind: 'doc', biz, type, number: String(no), date, status: 1, client_id: 'demo-' + client, client, ex_vat, vat: biz === 'hm' ? Math.round(ex_vat * 0.18) : 0, opened: 0, internal: false, ...extra },
+      data: { kind: 'doc', biz, type, number: String(no), date, status: 1, client_id: 'demo-' + client, client, ex_vat, vat: biz === 'hm' ? Math.round(ex_vat * 0.18) : 0, opened: 0, internal: false, what: biz === 'hm' ? (ex_vat < 1600 ? 'אחסון אתר' : 'ניהול קמפיינים') : 'שחרור חשבון', pay: [320, 400].includes(type) ? [[date, no % 3 ? 3 : 4, biz === 'hm' ? Math.round(ex_vat * 1.18) : ex_vat]] : [], ...extra },
       updated_at: new Date().toISOString(),
     });
   };

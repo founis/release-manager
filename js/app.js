@@ -16,7 +16,7 @@ import { demoCases, demoProducts, demoFiles, demoIncome, demoDebts } from './dem
 import { debtById, newDebtId, putDebt, leftOf } from './debts.js';
 import { products, productById, productOf, productFor, amounts, firstPay, snapshot } from './products.js';
 
-const ui = { tab: 'today', leads: 'open', clients: 'process', numbers: 'month', biz: '', bizf: 'month', plat: 'all', cplat: 'all', q: '' };
+const ui = { tab: 'today', leads: 'open', clients: 'process', numbers: 'month', month: '', kind: 'all', whole: '', biz: '', bizf: 'month', plat: 'all', cplat: 'all', q: '' };
 let sheet = null; // { kind, id, draft }
 // The quick tidy of inquiries with no next step. Kept apart from the sheet, so opening the
 // client form from it and coming back keeps the place, the skips and the undo list.
@@ -33,10 +33,11 @@ const TABS = [
   ['clients', 'לקוחות', 'people'],
   // Clients whose account came back and who owe nothing move here, out of the working list.
   ['handled', 'לקוחות סגורים', 'folderCheck', 'סגורים'],
-  ['money', 'כסף', 'coin'],
-  ['numbers', 'מספרים', 'chart'],
-  // His income from all his businesses, from morning, and the marketing clients behind it.
-  ['biz', 'שיווק', 'briefcase'],
+  // One question to a screen: what came in, who still owes, who is billed, how the work goes.
+  ['flow', 'הכנסות', 'coin'],
+  ['money', 'לגבות', 'bell'],
+  ['biz', 'לקוחות שיווק', 'briefcase'],
+  ['numbers', 'ביצועים', 'chart'],
 ];
 
 // The search is on every screen, at the top.
@@ -49,7 +50,8 @@ function screenHtml() {
     case 'forms': return V.formsView(ui.q);
     case 'clients': return V.clientsView(ui.clients, ui.q, ui.cplat);
     case 'handled': return V.handledView(ui.q);
-    case 'money': return V.moneyView(ui.month);
+    case 'flow': return V.flowView(ui.month, ui.kind, ui.whole);
+    case 'money': return V.moneyView();
     case 'numbers': return V.numbersView(ui.numbers);
     case 'biz': return V.bizView(ui.biz, ui.bizf);
     default: return V.todayView(ui.q);
@@ -187,7 +189,7 @@ function renderNav() {
   // The name block shows only on a computer, where the tabs become a side column.
   $('#nav').innerHTML = `<div class="brand"><img class="mark" src="logo.png" alt=""><span><b>CyberGuard</b><small>${state.cfg.demo ? 'נתוני הדגמה' : 'מנהל השחרורים'}</small></span></div><div class="nav-in">${TABS.map(
     ([k, l, ic, short], i) =>
-      `${i === 0 ? '<p class="navh">עבודה שוטפת</p>' : i === 5 ? '<p class="navh">כספים וניתוח</p>' : ''}<button class="${ui.tab === k ? 'on' : ''}${i > 3 ? ' more' : ''}" data-act="tab" data-tab="${k}" aria-label="${l}"${ui.tab === k ? ' aria-current="page"' : ''}>${
+      `${i === 0 ? '<p class="navh">עבודה שוטפת</p>' : i === 5 ? '<p class="navh">כסף ונתונים</p>' : ''}<button class="${ui.tab === k ? 'on' : ''}${i > 3 ? ' more' : ''}" data-act="tab" data-tab="${k}" aria-label="${l}"${ui.tab === k ? ' aria-current="page"' : ''}>${
         dots[k] ? `<span class="dot${k !== 'leads' ? ' blue' : ''}">${dots[k]}</span>` : ''
       }${icon(ic)}${short ? `<span class="lf">${l}</span><span class="ls">${short}</span>` : `<span>${l}</span>`}</button>`
   ).join('')}<button class="morebtn${extra ? ' on' : ''}" data-act="more">${icon('more')}<span>עוד</span></button></div>${navFoot()}`;
@@ -574,6 +576,15 @@ const actions = {
       toast(e.message);
     }
     refresh();
+  },
+  // His answer about two equal sums: the same money (the receipt's id) or two payments ("none").
+  samePay(el) {
+    const c = byId(el.dataset.id);
+    const p = c && c.payments && c.payments[+el.dataset.i];
+    if (!p) return;
+    p.doc = el.dataset.doc;
+    commit(c);
+    toast(p.doc === 'none' ? 'נרשם: שני תשלומים שונים' : 'נרשם: אותו תשלום, נספר פעם אחת');
   },
   incomeKey: () => openSheet('incomekey'),
   async saveIncomeKey(el) {

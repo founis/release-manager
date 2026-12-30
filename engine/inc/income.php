@@ -14,7 +14,9 @@ function cgf_income_merge($new,$open,$from,$to,$via){
 	if(!empty($old['file'])) cgf_unlink([['id'=>$old['file']]]); return true; }
 function cgf_income_doc($x,$biz){ $r=(float)($x['currencyRate']??1)?:1; $c=(array)($x['client']??[]); $tax=(string)($c['taxId']??''); $ex=$x['amountExcludeVat']??(($x['amountDueVat']??0)+($x['amountExemptVat']??0));
 	return ['id'=>(string)$x['id'],'kind'=>'doc','biz'=>$biz,'type'=>(int)$x['type'],'number'=>(string)($x['number']??''),'date'=>substr((string)$x['documentDate'],0,10),'status'=>(int)$x['status'],'client_id'=>(string)($c['id']??''),'client'=>mb_substr((string)($c['name']??''),0,160),'client_tax'=>$tax,
-		'ex_vat'=>round((float)$ex*$r,2),'vat'=>round((float)($x['vat']??0)*$r,2),'opened'=>round((float)($x['amountOpened']??0)*$r,2),'internal'=>!empty($c['self'])||in_array($tax,CGF_OWN_TAX,true)]; }
+		'ex_vat'=>round((float)$ex*$r,2),'vat'=>round((float)($x['vat']??0)*$r,2),'opened'=>round((float)($x['amountOpened']??0)*$r,2),'internal'=>!empty($c['self'])||in_array($tax,CGF_OWN_TAX,true),
+		'what'=>mb_substr(implode(' + ',array_unique(array_filter(array_map('trim',array_merge([(string)($x['description']??'')],array_map(fn($i)=>(string)($i['description']??''),(array)($x['income']??[]))))))),0,160),
+		'pay'=>array_map(fn($y)=>[substr((string)($y['date']??''),0,10),(int)($y['type']??11),round((float)($y['price']??0)*((float)($y['currencyRate']??1)?:1),2)],array_values((array)($x['payment']??[])))]; }
 function cgf_morning($p,$b,$t=''){ $r=wp_remote_post('https://api.greeninvoice.co.il/api/v1'.$p,['timeout'=>25,'headers'=>['Content-Type'=>'application/json']+($t?['Authorization'=>'Bearer '.$t]:[]),'body'=>wp_json_encode($b)]);
 	if(is_wp_error($r)) throw new Exception('חשבונית ירוקה לא ענתה. כדאי לנסות שוב בעוד רגע'); $c=wp_remote_retrieve_response_code($r); $j=json_decode(wp_remote_retrieve_body($r),true);
 	if($c===401||$c===403||($p==='/account/token'&&$c>=400&&$c<500)) throw new Exception('חשבונית ירוקה לא קיבלה את המפתח. צריך לבדוק שהמזהה והסוד הועתקו במלואם'); if($c>=300||!is_array($j)) throw new Exception('חשבונית ירוקה החזירה שגיאה ('.$c.')'); return $j; }
