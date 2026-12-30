@@ -720,3 +720,125 @@ a.btn { color: inherit; text-decoration: none; }
   .app[data-view="clients"] .list > .row:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 body.gated { padding-right: 0; }
+
+/* ---------- 4.17: CyberGuard colours ----------
+   Violet is the shield in the logo. It is used only for what can be tapped or is chosen; green
+   means paid, red means late. Cards are white on a light violet-grey, so the numbers lead. */
+:root {
+  --paper: #f5f3fb; --ink: #15122a; --muted: #5d5876; --faint: #8f8aa6; --line: #e3dff0;
+  --signal: #5b35d5; --signal-ink: #4a26bd; --signal-bg: #ede8fd; --tt: #15122a;
+}
+.top { background: rgba(245, 243, 251, .93); }
+.brand img.mark { background: none; border-radius: 0; object-fit: contain; }
+.row.cur { background: var(--signal-bg); }
+.m.wrap { white-space: normal; overflow: visible; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.nav .dot.blue { background: var(--signal); }
+
+/* Today: the line that matters, then white money cards */
+.hero, .app .hero { background: none; color: var(--ink); border-radius: 0; overflow: visible; padding: 14px 0 0; }
+.hero .hi { color: var(--muted); }
+.hero .kpis { margin: 18px 0 0; gap: 10px; border: 0; }
+.hero .kpis button, .hero .kpis button + button, .hero .kpis button:nth-child(n) { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); padding: 14px 16px 15px; }
+.hero .kpis button:active { background: var(--signal-bg); }
+.hero .kpis .k { color: var(--muted); font-size: 13px; }
+.hero .kpis .d { color: var(--muted); font-size: 12px; }
+.hero .kpis .hot .v { color: var(--late); }
+.hero .sold, .app .hero .sold { width: 100%; margin: 10px 0 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--muted); }
+.hero .sold b { color: var(--ink); }
+.hero .sold:active { background: var(--signal-bg); }
+
+.qbar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.qbar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 72px; padding: 8px 4px; border-radius: 14px; background: var(--signal-bg); color: var(--signal-ink); font-size: 13px; font-weight: 600; line-height: 1.2; text-align: center; }
+.qbar button:active { filter: brightness(.95); }
+.inc .bars { padding: 4px 0 0; height: 170px; }
+.inc.card { margin-top: 0; }
+.inc .bars .b { padding: 0; min-width: 0; }
+.inc .bars .b i { background: #c9bdf3; }
+.inc .bars .b.cur i { background: var(--signal); }
+.inc .bars .b em { white-space: nowrap; }
+
+/* Phone bar: four tabs and "עוד" */
+.nav .more { display: none; }
+.moregrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+.moregrid button { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); font-weight: 600; text-align: right; }
+.moregrid .svg { color: var(--signal); }
+
+/* A questionnaire with its files, copy buttons, and the talk with Lin */
+.qfiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin-top: 10px; }
+.qfile { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; text-align: right; background: var(--surface); min-width: 0; }
+.qfile .ic { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 10px; background: var(--signal-bg); color: var(--signal-ink); }
+.qfile b { display: block; font-size: 14px; font-weight: 600; line-height: 1.3; }
+.qfile small { color: var(--muted); font-size: 12px; }
+.qfile:hover { border-color: var(--signal); }
+.qa:has(.cp) { position: relative; padding-inline-end: 44px; }
+.cp { position: absolute; left: 0; top: 50%; translate: 0 -50%; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 10px; color: var(--muted); }
+.cp:hover, .cp:active { background: var(--signal-bg); color: var(--signal-ink); }
+.thread { display: grid; gap: 8px; margin-bottom: 12px; max-height: 340px; overflow-y: auto; }
+.up { justify-self: start; max-width: 88%; padding: 9px 13px; border-radius: 14px 4px 14px 14px; background: var(--paper); }
+.up.mine { justify-self: end; border-radius: 4px 14px 14px 14px; background: var(--signal-bg); }
+.up.ask { box-shadow: inset 0 0 0 1.5px var(--warm); }
+.up p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; font-size: 14.5px; }
+.up span { font-size: 12px; color: var(--muted); }
+.thread + textarea { min-height: 76px; }
+
+/* Lin's case: the steps in the order of the work */
+.unread { display: inline-block; padding: 1px 8px; border-radius: 9px; background: var(--signal); color: #fff; font-size: 12px; font-weight: 600; }
+.pips { display: inline-flex; gap: 3px; vertical-align: middle; margin-inline-end: 8px; }
+.pips i { width: 14px; height: 5px; border-radius: 3px; background: var(--line); }
+.pips i.on { background: var(--ok); }
+.wshead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.wshead .actions { margin: 0; }
+.steps { list-style: none; margin: 14px 0 0; padding: 0 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.steps li { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 8px 0; border-top: 1px solid var(--line); }
+.steps li:first-child { border-top: 0; }
+.steps li > div { flex: 1; min-width: 0; }
+.steps b { display: block; font-weight: 600; line-height: 1.3; }
+.steps small { color: var(--muted); font-size: 12.5px; }
+.steps .num { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%; border: 1.5px solid var(--line); font-size: 13px; font-weight: 600; color: var(--muted); }
+.steps .done .num { background: var(--ok); border-color: var(--ok); color: #fff; }
+.steps .now .num { border-color: var(--signal); color: var(--signal-ink); }
+.steps .btn { flex: none; min-height: 40px; }
+.ws hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+
+@media (min-width: 640px) { .qbar button { flex-direction: row; min-height: 52px; font-size: 14.5px; gap: 8px; } }
+@media (min-width: 1024px) {
+  .top { background: rgba(245, 243, 251, .95); }
+  .nav { background: #15122a; }
+  .nav .more { display: flex; }
+  .nav .morebtn { display: none; }
+  .nav button.on { color: #15122a; }
+  .nav button.on .svg { color: var(--signal); }
+  .brand img.mark { width: 42px; height: 42px; }
+  .fab:hover { background: #6c48e3; }
+  .hero .say { font-size: 26px; }
+  .hero .kpis { gap: 14px; }
+  .hero .kpis button, .hero .kpis button:nth-child(n) { padding: 18px 20px; border-radius: 18px; }
+  .hero .kpis button:hover, .hero .sold:hover { border-color: var(--signal); }
+  .hero .kpis .v { font-size: 30px; }
+  .qbar { gap: 12px; }
+  .qbar button:hover { background: #e2dafb; }
+  .row:hover { background: #faf9fe; }
+  /* Clients: one line per person, the same columns all the way down */
+  .app[data-view="clients"] .sec > .list:not(:has(> button)), .app[data-view="clients"] .sec.list:not(.empty) { display: block; background: var(--surface); }
+  .app[data-view="clients"] .row:has(> .track) { display: grid; grid-template-columns: auto minmax(170px, 1.1fr) minmax(220px, 1.6fr) minmax(130px, auto); gap: 18px; align-items: center; border-bottom: 1px solid var(--line); }
+  .app[data-view="clients"] .row > .track { grid-column: 3; grid-row: 1; margin: 0; }
+  .app[data-view="clients"] .row:has(> .track) > .end { grid-column: 4; }
+
+  /* Lin: the list stays, the open case fills the rest of the screen */
+  body.lin .fab { display: none; }
+  body.lin .nav-in { padding-top: 96px; }
+  body.lin .sheet.wide { width: min(1080px, calc(100vw - var(--side) - 380px)); }
+  body.lin.ws-open .sheet-back { display: none; }
+  body.lin.ws-open .app { max-width: none; margin: 0; padding-inline: 24px; width: calc(100vw - var(--side) - min(1080px, 100vw - var(--side) - 380px) - 16px); }
+  body.lin.ws-open .top { margin-inline: -24px; padding-inline: 24px; }
+  body.lin.ws-open .tally { grid-template-columns: 1fr 1fr; }
+  body.lin .steps { display: grid; grid-template-columns: repeat(5, 1fr); padding: 0; }
+  body.lin .steps li { flex-wrap: wrap; align-content: flex-start; padding: 14px; border-top: 0; border-inline-start: 1px solid var(--line); }
+  body.lin .steps li:first-child { border-inline-start: 0; }
+  body.lin .steps .btn { width: 100%; }
+  body.lin .ws { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 0 18px; align-items: start; }
+}
+@media (max-width: 639px) { body.lin .tally.t5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+body.lin .tally.t5 button:last-child { grid-column: auto / -1; }
+@media (max-width: 639px) { body.lin .tally.t5 button:last-child { grid-column: 2 / -1; } }
+@media (min-width: 1024px) { body.lin .tally.t5 button:last-child { grid-column: auto; } body.lin.ws-open .tally.t5 button:last-child { grid-column: 1 / -1; } }

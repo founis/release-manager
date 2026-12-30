@@ -11,14 +11,14 @@ export const OPEN_STAGES = ['new', 'talking', 'quoted'];
 // Problem types are finer than the sheet's dropdown and are mapped when filling it.
 export const SOURCES = ['גוגל', 'פייסבוק / אינסטגרם', 'טיקטוק', 'אתר – לא ממומן', 'המלצה', 'לקוח חוזר', 'לא יודע'];
 export const CHANNELS = ['וואטסאפ', 'שיחה', 'טופס באתר', 'אחר'];
-export const PROBLEMS = ['וואטסאפ נחסם', 'וואטסאפ נפרץ', 'פייסבוק', 'אינסטגרם', 'עמוד עסקי', 'אימות עסק', 'גוגל / ג׳ימייל', 'טיקטוק', 'אחר'];
+export const PROBLEMS = ['וואטסאפ נחסם', 'וואטסאפ נפרץ', 'פייסבוק', 'אינסטגרם', 'עמוד עסקי', 'אימות עסק', 'גוגל / ג׳ימייל', 'יוטיוב', 'טיקטוק', 'אחר'];
 // The platform an inquiry belongs to: the inquiries screen is divided by it. A business page and a
 // business verification are both handled at Facebook. Anything not listed here is "אחר".
 export const PLATFORMS = [
   { key: 'wa', name: 'וואטסאפ', problems: ['וואטסאפ נחסם', 'וואטסאפ נפרץ'] },
   { key: 'ig', name: 'אינסטגרם', problems: ['אינסטגרם'] },
   { key: 'fb', name: 'פייסבוק', problems: ['פייסבוק', 'עמוד עסקי', 'אימות עסק'] },
-  { key: 'g', name: 'גוגל', problems: ['גוגל / ג׳ימייל'] },
+  { key: 'g', name: 'גוגל ויוטיוב', problems: ['גוגל / ג׳ימייל', 'יוטיוב'] },
   { key: 'tt', name: 'טיקטוק', problems: ['טיקטוק'] },
   { key: 'other', name: 'אחר', problems: [] },
 ];

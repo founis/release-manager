@@ -10,6 +10,7 @@ import * as V from './views.js';
 import { parseLead } from './parse.js';
 import { formsFor, formMessage } from './siteforms.js';
 import { icon } from './icons.js';
+import { office, loadOffice, realOffice, demoOffice, entryText, fillEntries, openFile, unreadOf, unreadAll } from './office.js';
 import { demoCases, demoProducts, demoFiles, demoIncome, demoDebts } from './demo.js';
 import { debtById, newDebtId, putDebt, leftOf } from './debts.js';
 import { products, productById, productOf, productFor, amounts, firstPay, snapshot } from './products.js';
@@ -46,7 +47,7 @@ function viewHtml() {
     case 'money': return V.moneyView(ui.month);
     case 'numbers': return V.numbersView(ui.numbers);
     case 'biz': return V.bizView(ui.biz, ui.bizf);
-    default: return V.todayView();
+    default: return V.todayView(ui.q);
   }
 }
 
@@ -110,16 +111,16 @@ function renderView() {
 function renderNav() {
   const waiting = visible().filter((c) => c.stage === 'new').length;
   const forms = V.formsCount();
-  const dots = { leads: waiting, forms };
+  const dots = { today: unreadAll().length, leads: waiting, forms };
+  // A phone shows four tabs and "עוד"; a computer shows them all.
+  const extra = TABS.slice(4).some(([k]) => k === ui.tab);
   // The name block shows only on a computer, where the tabs become a side column.
-  $('#nav').innerHTML = `<div class="brand"><span class="mark">${icon('unlock', 'sm')}</span><span><b>מנהל השחרורים</b>${
-    state.cfg.demo ? '<small>נתוני הדגמה</small>' : ''
-  }</span></div><div class="nav-in">${TABS.map(
-    ([k, l, ic, short]) =>
-      `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}" aria-label="${l}"${ui.tab === k ? ' aria-current="page"' : ''}>${
-        dots[k] ? `<span class="dot${k === 'forms' ? ' blue' : ''}">${dots[k]}</span>` : ''
+  $('#nav').innerHTML = `<div class="brand"><img class="mark" src="logo.png" alt=""><span><b>CyberGuard</b><small>${state.cfg.demo ? 'נתוני הדגמה' : 'מנהל השחרורים'}</small></span></div><div class="nav-in">${TABS.map(
+    ([k, l, ic, short], i) =>
+      `<button class="${ui.tab === k ? 'on' : ''}${i > 3 ? ' more' : ''}" data-act="tab" data-tab="${k}" aria-label="${l}"${ui.tab === k ? ' aria-current="page"' : ''}>${
+        dots[k] ? `<span class="dot${k !== 'leads' ? ' blue' : ''}">${dots[k]}</span>` : ''
       }${icon(ic)}${short ? `<span class="lf">${l}</span><span class="ls">${short}</span>` : `<span>${l}</span>`}</button>`
-  ).join('')}</div>`;
+  ).join('')}<button class="morebtn${extra ? ' on' : ''}" data-act="more">${icon('more')}<span>עוד</span></button></div>`;
   if (navigator.setAppBadge) {
     const n = V.urgentCount();
     (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
@@ -149,6 +150,9 @@ function sheetHtml() {
     case 'invoice': return V.invoiceSheet(d.number);
     case 'bizclient': return V.bizClientSheet(d.key);
     case 'debt': return V.debtSheet(d);
+    case 'more': return `<div class="grab"></div><div class="sheet-h"><h3>עוד</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div><div class="moregrid">${TABS.slice(4)
+      .map(([k, l, ic]) => `<button data-act="tab" data-tab="${k}">${icon(ic)}<span>${l}</span></button>`)
+      .join('')}<button data-act="settings">${icon('gear')}<span>הגדרות</span></button></div>`;
   }
   return null;
 }
@@ -161,6 +165,7 @@ function renderSheet() {
   const top = el.scrollTop;
   el.innerHTML = html;
   el.scrollTop = top;
+  if (sheet.kind === 'case') fillEntries(el, () => sheet && sheet.kind === 'case' && renderSheet());
 }
 
 // While typing, only the parts that depend on the typed value change, so the keyboard stays open.
@@ -215,6 +220,7 @@ const PROBLEM_WORDS = {
   'עמוד עסקי': 'העמוד העסקי',
   'אימות עסק': 'אימות העסק',
   'גוגל / ג׳ימייל': 'חשבון הגוגל',
+  'יוטיוב': 'ערוץ היוטיוב',
   'טיקטוק': 'חשבון הטיקטוק',
 };
 
@@ -476,7 +482,33 @@ const firstName = (c) => (c.name || fmtPhoneShort(c.phone) || 'ללא שם').tri
 const fmtPhoneShort = (p) => (p || '').replace(/\D/g, '').slice(-4);
 
 const actions = {
+  more: () => openSheet('more'),
+  entryRetry(el) {
+    office.full.delete(+el.dataset.n);
+    renderSheet();
+  },
+  qfile: (el) => openFile(+el.dataset.e, +el.dataset.n, toast),
+  copyEntry(el) {
+    const e = office.full.get(+el.dataset.n);
+    if (e) actions.copy({ dataset: { v: entryText(e) } });
+  },
+  async sendUpdate(el) {
+    const id = el.dataset.id;
+    const body = (office.drafts[id] || '').trim();
+    if (!body) return toast('צריך לכתוב מה העדכון');
+    try {
+      const u = await office.api.send({ case_id: id, kind: el.dataset.k, body, name: el.dataset.name });
+      office.updates.unshift(u);
+      office.drafts[id] = '';
+      document.activeElement?.blur?.();
+      renderSheet();
+      toast(u.mailed ? 'נשלח ללין' : 'נשמר בתיק, אבל המייל לא יצא');
+    } catch (e) {
+      toast('לא נשלח: ' + e.message);
+    }
+  },
   tab(el) {
+    if (sheet && sheet.kind === 'more') closeSheet();
     ui.tab = el.dataset.tab;
     ui.q = '';
     renderView();
@@ -494,7 +526,14 @@ const actions = {
     window.scrollTo(0, 0);
   },
   open(el) {
-    openSheet('case', el.dataset.id);
+    const id = el.dataset.id;
+    openSheet('case', id);
+    // Opening the client marks what Lin wrote as read.
+    if (unreadOf(id))
+      office.api.seen(id).then(() => {
+        office.updates.forEach((u) => u.case_id === id && u.who === 'lin' && !u.seen && (u.seen = nowIso()));
+        renderView();
+      }).catch(() => {});
   },
   // A marketing client from morning: their invoices.
   bizclient(el) {
@@ -1207,6 +1246,7 @@ document.addEventListener('input', (e) => {
     renderView();
     return;
   }
+  if (t.dataset.update) office.drafts[t.dataset.update] = t.value;
   if (sheet && t.dataset.draft) {
     sheet.draft[t.dataset.draft] = t.value;
     if (sheet.kind === 'new' && t.dataset.draft === 'phone') setDup(sheet.draft);
@@ -1302,11 +1342,13 @@ F.useApi(demo ? demoApi(demoFiles(state.cases)) : realApi(headers));
 useIncomeApi(demo ? { sync: async () => demoIncome().find((r) => r.id === 'sync'), all: async () => demoIncome() } : realIncomeApi(headers));
 // After every sync: the parts of each client file, then the income from morning (each on its own).
 onPulled(async () => {
-  await F.loadAll();
+  await Promise.all([F.loadAll(), loadOffice()]);
   await loadIncome();
   refresh();
 });
-if (demo) F.loadAll().then(loadIncome).then(refresh);
+office.me = 'owner';
+office.api = demo ? demoOffice('owner', state.cases) : realOffice(async () => currentSession() ? (await headers()).Authorization.slice(7) : '');
+if (demo) Promise.all([F.loadAll(), loadOffice()]).then(loadIncome).then(refresh);
 
 // Redraw the open case after any change, except while a field in it is being typed in.
 const typingInSheet = () => {

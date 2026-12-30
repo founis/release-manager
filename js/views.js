@@ -18,9 +18,10 @@ import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoic
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 import { income, monthIncome, marketingClients, clientDocs, incomeMonths, freshness, amountOf, isOpenDoc, hasData, missingRows, DOC_NAMES, openInvoicesByClient } from './income.js';
 import { SITE_FORMS, formUrl, formLabel, formMessage, entryUrl, allForms } from './siteforms.js';
+import { office, entriesOf, entryHtml, threadHtml, unreadAll, unreadOf } from './office.js';
 import { openDebts, debtById, paidOf, leftOf } from './debts.js';
 
-export const VERSION = '4.16.2';
+export const VERSION = '4.17.0';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -36,6 +37,7 @@ const TONE = {
   'עמוד עסקי': 'biz',
   'אימות עסק': 'biz',
   'גוגל / ג׳ימייל': 'g',
+  'יוטיוב': 'g',
   'טיקטוק': 'tt',
 };
 const mark = (key, cls = '') => `<i class="pm ${key} ${cls}" aria-hidden="true">${icon('p' + key)}</i>`;
@@ -377,7 +379,44 @@ function inMonthCell(d) {
   return `<button ${go}><span class="v">${money(d.inMonth + mk)}</span><span class="k">נכנס החודש, כולל שיווק</span><span class="d">שחרורים ${money(d.inMonth)}</span><span class="d">שיווק ${money(mk)} לפני מע״מ${upTo}</span></button>`;
 }
 
-export function todayView() {
+// What to do most, one tap away.
+const quickBar = () =>
+  `<div class="qbar">
+    <button data-act="goto" data-tab="clients" data-k="clients" data-v="owed">${icon('coin', 'sm')}<span>רישום תשלום</span></button>
+    <button data-act="goto" data-tab="forms">${icon('form', 'sm')}<span>שליחת שאלון</span></button>
+    <button data-act="newDebt">${icon('briefcase', 'sm')}<span>חייב חדש</span></button>
+  </div>`;
+
+// What came in from account releases, month by month. A tap on a month opens its payments.
+function incomeChart() {
+  const by = {};
+  for (const c of visible().filter(isWon)) for (const p of c.payments || []) by[monthKey(p.day)] = (by[monthKey(p.day)] || 0) + p.amount;
+  const ms = [];
+  for (let k = monthKey(today()), i = 0; i < 6; i++, k = prevMonth(k)) ms.unshift(k);
+  const top = Math.max(...ms.map((k) => by[k] || 0));
+  if (!top) return '';
+  return `<section class="sec"><div class="sec-h"><h2>הכנסות משחרורים</h2><span class="grow"></span><button class="link" data-act="tab" data-tab="money">לכל התשלומים</button></div>
+    <div class="card inc"><div class="bars">${ms
+      .map((k) => `<button class="b${k === monthKey(today()) ? ' cur' : ''}" data-act="goto" data-tab="money" data-k="month" data-v="${k}"><em>${by[k] ? money(by[k]) : ''}</em><i style="height:${Math.round(((by[k] || 0) / top) * 100)}%"></i><span>${esc(monthName(k))}</span></button>`)
+      .join('')}</div></div></section>`;
+}
+
+// What Lin wrote and he has not opened yet, newest first, one row per case.
+function linNews() {
+  const seen = new Set();
+  const rows = [];
+  for (const u of unreadAll()) {
+    const c = visible().find((x) => x.id === u.case_id);
+    if (!c || seen.has(c.id)) continue;
+    seen.add(c.id);
+    const n = unreadOf(c.id);
+    rows.push(`<div class="row warm" role="button" tabindex="0" data-act="open" data-id="${c.id}">${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="m wrap">${esc(u.body)}</div><div class="chipline">${u.kind === 'ask' ? '<span class="tag amber">צריכה תשובה</span> ' : ''}<span class="small">${ago(u.at)}${n > 1 ? ', ועוד ' + (n - 1) : ''}</span></div></div></div>`);
+  }
+  return section('עדכונים מלין', rows, '', ['chat', 'blue']);
+}
+
+export function todayView(q) {
+  if (q) return header('היום') + searchBox(q) + searchResults(q);
   const d = todayData();
   const collectSum = d.collect.reduce((s, c) => s + owed(c), 0);
   const lateLeads = d.waiting.filter((c) => leadHeat(c, state.cfg.alertMin) === 'late').length;
@@ -404,11 +443,14 @@ export function todayView() {
   const accounts =
     releaseSec + collectSec;
 
-  const todo = todoHtml(d);
+  const todo = todoHtml(d) + incomeChart();
+  const news = linNews();
   return (
     header('היום') +
+    searchBox(q) +
     hero +
-    ((people ? cols(people, accounts + todo) : cols(collectSec, releaseSec + todo)) ||
+    quickBar() +
+    ((news + people ? cols(news + people, accounts + todo) : cols(collectSec, releaseSec + todo)) ||
       `<div class="sec list empty"><b>אין משהו דחוף עכשיו</b>פנייה חדשה נכנסה? לחץ על "פנייה חדשה".</div>`)
   );
 }
@@ -470,7 +512,7 @@ export function leadsView(filter, q, plat = 'all') {
 // Everyone who filled a details form (on the site or in Google) and has not paid yet waits here. "שילם" writes the
 // payment down, and only then the person moves on to the clients. Below them, anyone already here
 // who sent another form that he has not looked at yet, then every questionnaire ever filled on
-// the site, and the six forms to send.
+// the site, and the forms to send.
 export function formsData() {
   const all = visible();
   const waiting = all.filter(inForms).sort((a, b) => (a.form_at || '').localeCompare(b.form_at || ''));
@@ -484,6 +526,10 @@ export const formsCount = () => {
   const d = formsData();
   return d.waiting.length + d.sent.length;
 };
+
+// The conversation with Lin about this client. She sees only clients who paid.
+const updatesCard = (c) =>
+  office.loaded && isWon(c) ? `<div class="card" id="linTalk"><h4>עדכונים עם לין</h4>${threadHtml(c.id, office.drafts[c.id], c.name || '')}</div>` : '';
 
 function formPayRow(c) {
   const quoted = +c.amount > 0 ? 'הצעה ' + money(c.amount) : '';
@@ -1330,7 +1376,7 @@ export function caseSheet(c) {
     <div><span class="tag ${isWon(c) ? 'green' : c.stage === 'lost' ? '' : 'blue'}">${isWon(c) ? 'לקוח' : 'פנייה: ' + (inForms(c) ? FORM_LABEL : STAGES[c.stage])}</span> ${caseNo(c) ? `<span class="tag">פנייה מס׳ ${caseNo(c)}</span> ` : ''}${c.stage === 'new' ? timerChip(c) : ''}</div>
     ${formNote}${hero}${contact}${personCard(c)}${flow}
     ${kv ? `<div class="card"><h4>פרטים</h4><dl class="kv">${kv}</dl>${!c.problem || !c.source ? `<button class="btn ghost" style="margin-top:10px;width:100%" data-act="edit" data-id="${c.id}">להשלים פרטים חסרים</button>` : ''}</div>` : `<div class="card"><button class="btn" style="width:100%" data-act="edit" data-id="${c.id}">להוסיף פרטים</button></div>`}
-    ${formsCard(c)}${acctCard(c)}${isWon(c) ? linCard(c) : ''}${docsCard(c)}
+    ${updatesCard(c)}${formsCard(c)}${acctCard(c)}${isWon(c) ? linCard(c) : ''}${docsCard(c)}
     ${pays}
     <div class="card"><h4>הערות</h4><textarea class="input" data-note="${c.id}" placeholder="מה סיכמתם, מה חסר, כל דבר שחשוב לזכור">${esc(c.notes)}</textarea></div>
     <div class="card"><h4>מה קרה עד עכשיו</h4><ul class="timeline">${log}</ul></div>
@@ -1340,6 +1386,9 @@ export function caseSheet(c) {
 // The questionnaires he filled on the site, with every answer. The ID number and the files are not
 // copied here: they stay on the site, encrypted, and open there.
 function formsCard(c) {
+  // Connected to the site: the whole questionnaire, with the ID number and the files.
+  const own = office.loaded ? entriesOf(c) : [];
+  if (own.length) return own.map((e) => `<div class="card"><h4>השאלון: ${esc(formLabel(e.slug))}</h4><p class="hint" style="margin:0">מולא ${esc(fmtMoment(e.at))}</p>${entryHtml(e.id)}</div>`).join('');
   return (c.forms || [])
     .map((f, i) => {
       let sec = '';

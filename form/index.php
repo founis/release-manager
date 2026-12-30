@@ -13,7 +13,7 @@ if (preg_match('#^form/assets/([a-z0-9-]+\.(css|js|woff2))$#i', $path, $m)) {
 	readfile($f);
 	exit;
 }
-if (!preg_match('#^form/[a-z-]+$#', $path) || !is_file($root . '/wp-load.php')) { http_response_code(404); header('Content-Type: text/html; charset=utf-8'); exit('<!DOCTYPE html><html lang="he" dir="rtl"><meta charset="utf-8"><title>CyberGuard</title><p style="font:18px Arial;padding:24px">השאלון לא נמצא. אפשר להתקשר אלינו: 052-3001030</p></html>'); }
+if (!preg_match('#^form/(api/)?[a-z-]+$#', $path) || !is_file($root . '/wp-load.php')) { http_response_code(404); header('Content-Type: text/html; charset=utf-8'); exit('<!DOCTYPE html><html lang="he" dir="rtl"><meta charset="utf-8"><title>CyberGuard</title><p style="font:18px Arial;padding:24px">השאלון לא נמצא. אפשר להתקשר אלינו: 052-3001030</p></html>'); }
 define('CGF_APP', true);
 define('DONOTCACHEPAGE', true);
 $_SERVER['HTTP_HOST'] = $_SERVER['SERVER_NAME'] = 'cyberguard.co.il';

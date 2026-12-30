@@ -8,10 +8,11 @@ import { icon } from './icons.js';
 import { CLOUD_KEY, authCall, sessionFrom, roleOf, LIN_SESSION_KEY } from './backend.js';
 import { realApi, demoApi, checkFile, normInvoice, LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 import { demoCases, demoFiles, linRows } from './demo.js';
+import { office, loadOffice, realOffice, demoOffice, entriesOf, entryHtml, entryText, fillEntries, openFile, threadHtml, updatesOf, unreadOf, unreadAll } from './office.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
 const data = { cases: [], files: new Map(), invoices: new Map(), docs: new Map(), loaded: false, error: '' };
-const ui = { tab: 'cases', filter: 'work', q: '', role: '', roleKnown: false, email: '', screen: 'loading', msg: '' };
+const ui = { tab: 'cases', filter: 'todo', q: '', role: '', roleKnown: false, email: '', screen: 'loading', msg: '' };
 // Him, looking at her screen: only once the server said who this login is, so Lin never gets his menu.
 const isOwner = () => !demo && ui.roleKnown && ui.role !== 'lin';
 let sheet = null; // { kind, id, draft }
@@ -90,6 +91,7 @@ async function loadAll() {
     }
     data.loaded = true;
     data.error = '';
+    await loadOffice();
   } catch (e) {
     if (e.login) {
       // The sign-in ended, or this login is not allowed to see the list.
@@ -133,21 +135,38 @@ function header(title, sub) {
   }${demo ? '<div class="lin-banner">הדגמה: שמות ומספרים מומצאים, ושום דבר לא נשמר.</div>' : ''}`;
 }
 
+// What every case needs, in the order of her work. The first one still missing is her next step.
+const STEPS = [
+  ['form', 'שאלון', (c) => entriesOf(c).length > 0],
+  ['poa', 'ייפוי כוח', (c) => docsOf(c.id).some((d) => d.kind === 'poa')],
+  ['letter', 'מכתב', (c) => docsOf(c.id).some((d) => d.kind === 'letter')],
+  ['sent', 'נשלח', (c) => !!fileOf(c.id).sent_on],
+  ['solved', 'נפתר', (c) => fileOf(c.id).solved === 'yes'],
+];
+const NEXT = { form: 'מחכים לשאלון מהלקוח', poa: 'להעלות ייפוי כוח', letter: 'להכין ולהעלות מכתב', sent: 'לסמן שהמכתב נשלח', solved: 'מחכים לתשובה מהפלטפורמה' };
+const nextStep = (c) => (STEPS.find(([, , fn]) => !fn(c)) || [''])[0];
+const herTurn = (c) => !statusOf(c.id) && ['poa', 'letter', 'sent'].includes(nextStep(c));
+
 const FILTERS = [
+  ['todo', 'מחכה לי', (c) => herTurn(c) || unreadOf(c.id) > 0],
   ['work', 'בטיפול', (c) => !statusOf(c.id)],
   ['closed', 'ממתין לתשלום', (c) => statusOf(c.id) === 'closed'],
   ['paid', 'שולם', (c) => statusOf(c.id) === 'paid'],
   ['all', 'הכול', () => true],
 ];
 
+const pips = (c) => `<span class="pips" aria-label="${STEPS.filter(([, , fn]) => fn(c)).length} שלבים מתוך ${STEPS.length}">${STEPS.map(([, l, fn]) => `<i class="${fn(c) ? 'on' : ''}" title="${l}"></i>`).join('')}</span>`;
+
 function caseRow(c) {
   const f = fileOf(c.id);
   const st = statusOf(c.id);
-  const docs = docsOf(c.id);
-  const parts = [caseNo(c) ? 'מס׳ ' + caseNo(c) : '', f.platform || c.problem, f.invoice_no ? 'חשבונית ' + f.invoice_no : '', docs.length ? plural(docs.length, 'מסמך אחד', 'מסמכים') : ''].filter(Boolean);
-  return `<div class="row" role="button" tabindex="0" data-act="open" data-id="${esc(c.id)}">
+  const n = unreadOf(c.id);
+  const parts = [caseNo(c) ? 'מס׳ ' + caseNo(c) : '', f.platform || c.problem].filter(Boolean);
+  const on = sheet && sheet.kind === 'case' && sheet.id === c.id;
+  return `<div class="row${on ? ' cur' : ''}" role="button" tabindex="0" data-act="open" data-id="${esc(c.id)}">
     <span class="av">${initials(c)}</span>
-    <div class="main"><div class="t">${who(c)}</div><div class="m">${esc(parts.join('  ·  '))}</div></div>
+    <div class="main"><div class="t">${who(c)}${n ? ` <span class="unread">${n === 1 ? 'עדכון חדש' : n + ' עדכונים'}</span>` : ''}</div><div class="m">${esc(parts.join(', '))}</div>
+      <div class="chipline">${pips(c)}<span class="small">${st ? '' : esc(NEXT[nextStep(c)] || 'הכול מוכן, אפשר לסגור')}</span></div></div>
     <div class="end">${statusTag(st)}${+c.lin_cost > 0 ? `<div class="small">${money(c.lin_cost)}</div>` : ''}</div></div>`;
 }
 
@@ -166,18 +185,41 @@ function matches(c, q) {
 function casesView() {
   const counts = Object.fromEntries(FILTERS.map(([k, , fn]) => [k, data.cases.filter(fn).length]));
   const fn = FILTERS.find(([k]) => k === ui.filter)[2];
-  const list = ui.q ? data.cases.filter((c) => matches(c, ui.q)) : data.cases.filter(fn);
+  const list = (ui.q ? data.cases.filter((c) => matches(c, ui.q)) : data.cases.filter(fn)).slice().sort((a, b) => unreadOf(b.id) - unreadOf(a.id) || String(b.closed_at || '').localeCompare(String(a.closed_at || '')));
   const body = !data.loaded
     ? `<div class="sec list empty">${data.error ? 'לא הצלחתי לטעון: ' + esc(data.error) + ' <button class="link" data-act="reload">לנסות שוב</button>' : 'טוען…'}</div>`
     : list.length
     ? `<div class="sec list">${list.map(caseRow).join('')}</div>`
     : `<div class="sec list empty">${ui.q ? 'לא נמצא אף תיק לפי מה שהוקלד.' : 'אין תיקים כאן.'}</div>`;
   return (
-    header('התיקים', data.loaded ? plural(data.cases.length, 'תיק אחד', 'תיקים') + ', ' + plural(counts.closed, 'אחד ממתין לתשלום', 'ממתינים לתשלום') : '') +
-    `<div class="tally">${FILTERS.map(([k, l]) => `<button class="${ui.filter === k && !ui.q ? 'on' : ''}" data-act="filter" data-v="${k}" aria-pressed="${ui.filter === k}"><span class="v">${counts[k]}</span><span class="k">${l}</span></button>`).join('')}</div>` +
+    header('התיקים', data.loaded ? counts.todo ? plural(counts.todo, 'תיק אחד מחכה לך', 'תיקים מחכים לך') : 'אין תיק שמחכה לך' : '') +
+    `<div class="tally t5">${FILTERS.map(([k, l]) => `<button class="${ui.filter === k && !ui.q ? 'on' : ''}" data-act="filter" data-v="${k}" aria-pressed="${ui.filter === k}"><span class="v">${counts[k]}</span><span class="k">${l}</span></button>`).join('')}</div>` +
     `<div class="searchbox">${icon('search', 'sm')}<input class="search" type="search" placeholder="חיפוש: שם, טלפון, מייל, מספר תיק או חשבונית" value="${esc(ui.q)}" data-input="q" aria-label="חיפוש"></div>` +
     body
   );
+}
+
+// Every update of every case, the unread ones first.
+function updatesView() {
+  const row = (u) => {
+    const c = byId(u.case_id);
+    const fresh = u.who !== 'lin' && !u.seen;
+    return `<div class="row${fresh ? ' warm' : ''}" role="button" tabindex="0" ${c ? `data-act="open" data-id="${esc(c.id)}"` : ''}><span class="av">${c ? initials(c) : '?'}</span><div class="main"><div class="t">${c ? who(c) : 'תיק שלא ברשימה'}</div><div class="m wrap">${esc(u.body)}</div><div class="chipline"><span class="small">${u.who === 'lin' ? 'אני' : 'שלומי'}, ${esc(fmtMoment(u.at))}${u.who === 'lin' && u.seen ? '. נקרא' : ''}</span></div></div></div>`;
+  };
+  const fresh = office.updates.filter((u) => u.who !== 'lin' && !u.seen);
+  const rest = office.updates.filter((u) => !fresh.includes(u)).slice(0, 80);
+  const sec = (t, l) => (l.length ? `<section class="sec"><div class="sec-h"><h2>${t}</h2><span class="n">${l.length}</span></div><div class="list">${l.map(row).join('')}</div></section>` : '');
+  return header('עדכונים', fresh.length ? plural(fresh.length, 'עדכון אחד שלא קראת', 'עדכונים שלא קראת') : 'הכול נקרא') + (office.error ? `<div class="warnbox">העדכונים לא נטענו: ${esc(office.error)}. <button class="link" data-act="reload">לנסות שוב</button></div>` : '') + sec('לא נקראו', fresh) + sec('קודמים', rest) + (!office.updates.length && !office.error ? '<div class="sec list empty"><b>עוד אין עדכונים</b>פותחים תיק וכותבים עדכון. הוא מגיע לשלומי למערכת ולמייל.</div>' : '');
+}
+
+// Every questionnaire that was filled, also of someone who is not a client yet.
+function formsView() {
+  return header('שאלונים', plural(office.entries.length, 'שאלון אחד', 'שאלונים')) + (office.error ? `<div class="warnbox">השאלונים לא נטענו: ${esc(office.error)}. <button class="link" data-act="reload">לנסות שוב</button></div>` : '') +
+    (office.entries.length ? `<div class="sec list">${office.entries.map((e) => `<div class="row" role="button" tabindex="0" data-act="entry" data-n="${e.id}"><div class="main"><div class="t">${esc(e.name || 'ללא שם')}</div><div class="m">${esc(e.title)}</div></div><div class="end"><div class="small">${esc(fmtMoment(e.at))}</div></div></div>`).join('')}</div>` : office.error ? '' : '<div class="sec list empty">עוד לא מולאו שאלונים.</div>');
+}
+function entrySheet(id) {
+  const e = office.entries.find((x) => x.id === +id);
+  return `<div class="grab"></div><div class="sheet-h"><h3>${esc(e?.name || 'שאלון')}</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div><p class="hint">${esc(e?.title || '')}, ${esc(fmtMoment(e?.at))}</p><div class="card">${entryHtml(id)}</div>`;
 }
 
 function invoiceRow(inv) {
@@ -208,7 +250,6 @@ function caseSheet(c) {
   const f = fileOf(c.id);
   const st = statusOf(c.id);
   const docs = docsOf(c.id);
-  const has = (k) => docs.some((d) => d.kind === k);
   const kv = (rows) =>
     rows
       .filter(([, v]) => v)
@@ -242,24 +283,35 @@ function caseSheet(c) {
     `<label class="btn${primary ? '' : ' ghost'} upload">${icon('clip', 'sm')}${label}<input type="file" accept="${FILE_ACCEPT}" data-upload="${kind}" data-id="${esc(c.id)}" hidden></label>`;
   const invRow = f.invoice_no ? data.invoices.get(f.invoice_no) : null;
   const num = waNumber(c.phone);
+  const forms = entriesOf(c);
+  const next = nextStep(c);
+  const step = ([k, l, fn], i) => {
+    const done = fn(c);
+    const act = done ? '' : k === 'poa' || k === 'letter' ? upload(k, 'העלאה', next === k) : k === 'sent' ? `<button class="btn${next === k ? ' primary' : ''}" data-act="markSent" data-id="${esc(c.id)}">נשלח היום</button>` : k === 'solved' ? `<button class="btn" data-act="markSolved" data-id="${esc(c.id)}">לסמן שנפתר</button>` : '';
+    const sub = k === 'form' ? (done ? 'מולא ' + fmtMoment(forms[0].at) : 'הלקוח עוד לא מילא') : k === 'sent' && f.sent_on ? 'נשלח ' + fmtDay(f.sent_on) : done ? 'בוצע' : next === k ? 'השלב הבא' : '';
+    return `<li class="${done ? 'done' : next === k ? 'now' : ''}"><span class="num">${done ? icon('check', 'xs') : i + 1}</span><div><b>${l === 'נשלח' ? 'המכתב נשלח' : l === 'מכתב' ? 'המכתב' : l}</b><small>${esc(sub)}</small></div>${act}</li>`;
+  };
   return `<div class="grab"></div>
     <div class="sheet-h"><span class="av">${initials(c)}</span><h3>${who(c)}</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
-    <div>${statusTag(st)}${caseNo(c) ? ` <span class="tag">תיק מס׳ ${caseNo(c)}</span>` : ''}</div>
-    ${c.phone ? `<div class="actions">${num ? `<a class="btn wa" href="https://wa.me/${esc(num)}" target="_blank" rel="noopener noreferrer">${icon('wa', 'sm')}וואטסאפ</a>` : ''}<a class="btn" href="${esc(telHref(c.phone))}">${icon('phone', 'sm')}חיוג</a></div>` : ''}
-    <div class="card"><h4>איפה התיק עומד</h4>
-      <div class="stagebar" style="grid-template-columns:repeat(3,1fr);margin:0">${Object.entries(LIN_STATUS)
-        .map(([v, l]) => `<button class="${st === v ? 'on' : ''}" data-act="status" data-id="${esc(c.id)}" data-v="${v}">${l}</button>`)
-        .join('')}</div>
-      ${st ? `<div class="field"><label for="inv_no">מספר חשבונית</label><div class="two" style="grid-template-columns:1fr auto;align-items:end"><input id="inv_no" class="input" dir="ltr" inputmode="numeric" value="${esc(f.invoice_no || '')}" data-invno="${esc(c.id)}"><button class="btn" data-act="saveInvNo" data-id="${esc(c.id)}">שמירה</button></div></div>
-        ${invRow ? `<p class="hint">החשבונית הועלתה${invRow.paid_on ? ' ושולמה ב־' + esc(fmtDay(invRow.paid_on)) : ' וממתינה לתשלום'}. <button class="link" data-act="invoice" data-n="${esc(invRow.number)}">לפרטים</button></p>` : f.invoice_no ? '<p class="hint">עוד לא הועלתה חשבונית עם המספר הזה. מעלים אותה ב"חשבוניות".</p>' : ''}` : ''}
-    </div>
-    <div class="card"><h4>מסמכים</h4>${docList ? `<ul class="docs">${docList}</ul>` : ''}
-      ${!has('letter') || !has('poa') ? `<p class="hint" style="margin:${docList ? '10px' : '0'} 0 0">חסר: ${[!has('letter') ? 'המכתב' : '', !has('poa') ? 'ייפוי הכוח' : ''].filter(Boolean).join(' ו')}.</p>` : ''}
-      <div class="actions wrap">${upload('letter', 'העתק המכתב', !has('letter'))}${upload('poa', 'ייפוי כוח', has('letter') && !has('poa'))}${upload('other', 'מסמך אחר')}</div></div>
-    <div class="card"><h4>פרטי החשבון</h4>${acct ? `<dl class="kv">${acct}</dl>` : '<p class="hint" style="margin:0">עוד לא נרשמו פרטי החשבון.</p>'}
-      <button class="btn ghost" style="margin-top:10px;width:100%" data-act="edit" data-id="${esc(c.id)}">${acct ? 'עריכה' : 'למלא פרטי חשבון'}</button>
-      ${f.updated_at ? `<p class="hint" style="margin:8px 0 0">עודכן ${esc(fmtMoment(f.updated_at))}</p>` : ''}</div>
-    <div class="card"><h4>פרטי הלקוח</h4><dl class="kv">${details}</dl></div>`;
+    <div class="wshead"><div>${statusTag(st)}${caseNo(c) ? ` <span class="tag">תיק מס׳ ${caseNo(c)}</span>` : ''} ${c.problem ? `<span class="tag">${esc(c.problem)}</span>` : ''}</div>
+      ${c.phone ? `<div class="actions">${num ? `<a class="btn small-btn" href="https://wa.me/${esc(num)}" target="_blank" rel="noopener noreferrer">${icon('wa', 'sm')}וואטסאפ</a>` : ''}<a class="btn small-btn" href="${esc(telHref(c.phone))}">${icon('phone', 'sm')}חיוג</a></div>` : ''}</div>
+    <ol class="steps">${STEPS.map(step).join('')}</ol>
+    <div class="ws"><div>
+      <div class="card"><h4>השאלון של הלקוח</h4>${office.error ? `<p class="hint" style="margin:0">לא נטען: ${esc(office.error)}</p>` : forms.length ? forms.map((e) => entryHtml(e.id)).join('<hr>') : '<p class="hint" style="margin:0">עוד לא התקבל שאלון מהלקוח הזה. אם צריך, אפשר לבקש משלומי שישלח לו.</p>'}</div>
+      <div class="card"><h4>פרטי הלקוח</h4><dl class="kv">${details}</dl></div>
+    </div><div>
+      <div class="card"><h4>עדכונים עם שלומי</h4>${threadHtml(c.id, office.drafts[c.id], c.name || '')}</div>
+      <div class="card"><h4>מסמכים</h4>${docList ? `<ul class="docs">${docList}</ul>` : '<p class="hint" style="margin:0">עוד אין מסמכים.</p>'}
+        <div class="actions wrap">${upload('letter', 'מכתב')}${upload('poa', 'ייפוי כוח')}${upload('other', 'מסמך אחר')}</div></div>
+      <div class="card"><h4>פרטי החשבון</h4>${acct ? `<dl class="kv">${acct}</dl>` : '<p class="hint" style="margin:0">כאן רושמים את המייל המאובטח, הקישור לחשבון והמפתחות.</p>'}
+        <button class="btn ghost" style="margin-top:10px;width:100%" data-act="edit" data-id="${esc(c.id)}">${acct ? 'עריכה' : 'למלא פרטי חשבון'}</button></div>
+      <div class="card"><h4>סטטוס ותשלום</h4>
+        <div class="stagebar" style="grid-template-columns:repeat(3,1fr);margin:0">${Object.entries(LIN_STATUS)
+          .map(([v, l]) => `<button class="${st === v ? 'on' : ''}" data-act="status" data-id="${esc(c.id)}" data-v="${v}">${l}</button>`)
+          .join('')}</div>
+        ${st ? `<div class="field"><label for="inv_no">מספר חשבונית</label><div class="two" style="grid-template-columns:1fr auto;align-items:end"><input id="inv_no" class="input" dir="ltr" inputmode="numeric" value="${esc(f.invoice_no || '')}" data-invno="${esc(c.id)}"><button class="btn" data-act="saveInvNo" data-id="${esc(c.id)}">שמירה</button></div></div>
+          ${invRow ? `<p class="hint">החשבונית הועלתה${invRow.paid_on ? ' ושולמה ב־' + esc(fmtDay(invRow.paid_on)) : ' וממתינה לתשלום'}. <button class="link" data-act="invoice" data-n="${esc(invRow.number)}">לפרטים</button></p>` : f.invoice_no ? '<p class="hint">עוד לא הועלתה חשבונית עם המספר הזה. מעלים אותה ב"חשבוניות".</p>' : ''}` : ''}</div>
+    </div></div>`;
 }
 
 function editSheet(c, d) {
@@ -409,7 +461,8 @@ function render() {
   const active = document.activeElement;
   const searching = active && active.dataset && active.dataset.input === 'q';
   const pos = searching ? active.selectionStart : null;
-  $('#app').innerHTML = ui.tab === 'invoices' ? invoicesView() : casesView();
+  $('#app').innerHTML = ui.tab === 'invoices' ? invoicesView() : ui.tab === 'updates' ? updatesView() : ui.tab === 'forms' ? formsView() : casesView();
+  const fresh = unreadAll().length;
   if (searching) {
     const s = $('[data-input="q"]');
     if (s) {
@@ -417,11 +470,13 @@ function render() {
       s.setSelectionRange(pos, pos);
     }
   }
-  $('#nav').innerHTML = `<div class="brand"><span class="mark">${icon('unlock', 'sm')}</span><span><b>מסך התיקים</b><small>לין</small></span></div><div class="nav-in">${[
+  $('#nav').innerHTML = `<div class="brand"><img class="mark" src="logo.png" alt=""><span><b>CyberGuard</b><small>התיקים של לין</small></span></div><div class="nav-in">${[
     ['cases', 'תיקים', 'folderCheck'],
-    ['invoices', 'חשבוניות', 'clip'],
+    ['updates', 'עדכונים', 'chat'],
+    ['forms', 'שאלונים', 'form'],
+    ['invoices', 'חשבוניות', 'coin'],
   ]
-    .map(([k, l, ic]) => `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}"${ui.tab === k ? ' aria-current="page"' : ''}>${icon(ic)}<span>${l}</span></button>`)
+    .map(([k, l, ic]) => `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}"${ui.tab === k ? ' aria-current="page"' : ''}>${k === 'updates' && fresh ? `<span class="dot">${fresh}</span>` : ''}${icon(ic)}<span>${l}</span></button>`)
     .join('')}</div>`;
   renderSheet();
 }
@@ -430,6 +485,7 @@ function sheetHtml() {
   const c = sheet.id ? byId(sheet.id) : null;
   switch (sheet.kind) {
     case 'case': return c ? caseSheet(c) : null;
+    case 'entry': return entrySheet(sheet.draft.n);
     case 'edit': return c ? editSheet(c, sheet.draft) : null;
     case 'newInvoice': return newInvoiceSheet(sheet.draft);
     case 'invoice': return invoiceSheet(sheet.draft.number);
@@ -441,13 +497,14 @@ function sheetHtml() {
 function renderSheet() {
   if (!sheet) return;
   const a = document.activeElement;
-  if (a && $('#sheet').contains(a) && a.matches('input:not([type=checkbox]):not([type=file]), textarea')) return liveUpdate();
+  if (a && $('#sheet').contains(a) && a.matches('input:not([type=checkbox]):not([type=file]), textarea') && a.value) return liveUpdate();
   const html = sheetHtml();
   if (html === null) return closeSheet();
   const el = $('#sheet');
   const top = el.scrollTop;
   el.innerHTML = html;
   el.scrollTop = top;
+  fillEntries(el, renderSheet);
 }
 function liveUpdate() {
   const tmp = document.createElement('div');
@@ -465,9 +522,14 @@ function openSheet(kind, id = null, draft = {}) {
   el.classList.add('open');
   $('#sheetBack').classList.add('open');
   el.setAttribute('aria-hidden', 'false');
+  el.classList.toggle('wide', kind === 'case');
+  document.body.classList.toggle('ws-open', kind === 'case');
+  fillEntries(el, renderSheet);
 }
 function closeSheet() {
   sheet = null;
+  document.body.classList.remove('ws-open');
+  $$('.row.cur').forEach((x) => x.classList.remove('cur'));
   $('#sheet').classList.remove('open');
   $('#sheetBack').classList.remove('open');
   $('#sheet').setAttribute('aria-hidden', 'true');
@@ -506,6 +568,23 @@ async function setFile(id, patch) {
   data.files.set(id, row);
 }
 
+// An update to him: kept on the case, and sent to his mail as well.
+async function tell(id, kind, body, name, done = () => {}) {
+  try {
+    const u = await office.api.send({ case_id: id, kind, body, name });
+    office.updates.unshift(u);
+    done();
+    document.activeElement?.blur?.();
+    toast(u.mailed ? 'נשלח לשלומי' : 'נשמר בתיק, אבל המייל לא יצא');
+    render();
+  } catch (e) {
+    toast('לא נשלח: ' + e.message);
+  }
+}
+async function stepDone(id, patch, text) {
+  if (await saving(() => setFile(id, patch))) await tell(id, 'status', text, byId(id)?.name || '');
+}
+
 const actions = {
   tab(el) {
     ui.tab = el.dataset.tab;
@@ -518,7 +597,39 @@ const actions = {
     ui.q = '';
     render();
   },
-  open: (el) => openSheet('case', el.dataset.id),
+  open(el) {
+    const id = el.dataset.id;
+    openSheet('case', id);
+    const n = unreadOf(id);
+    render();
+    if (n)
+      office.api.seen(id).then(() => {
+        office.updates.forEach((u) => u.case_id === id && u.who !== 'lin' && !u.seen && (u.seen = new Date().toISOString()));
+        render();
+      }).catch(() => {});
+  },
+  entry: (el) => openSheet('entry', null, { n: +el.dataset.n }),
+  entryRetry(el) {
+    office.full.delete(+el.dataset.n);
+    renderSheet();
+  },
+  qfile: (el) => openFile(+el.dataset.e, +el.dataset.n, toast),
+  copyEntry(el) {
+    const e = office.full.get(+el.dataset.n);
+    if (e) actions.copy({ dataset: { v: entryText(e) } });
+  },
+  async sendUpdate(el) {
+    const id = el.dataset.id;
+    const body = (office.drafts[id] || '').trim();
+    if (!body) return $(`[data-update="${id}"]`)?.focus(), toast('צריך לכתוב מה העדכון');
+    await tell(id, el.dataset.k, body, el.dataset.name, () => {
+      office.drafts[id] = '';
+      const t = $(`[data-update="${id}"]`);
+      if (t) t.value = '';
+    });
+  },
+  markSent: (el) => stepDone(el.dataset.id, { sent_on: today() }, 'המכתב נשלח.'),
+  markSolved: (el) => stepDone(el.dataset.id, { solved: 'yes' }, 'התיק נפתר, החשבון חזר.'),
   close: () => closeSheet(),
   menu: () => openSheet('menu'),
   myApp: () => (location.href = './'),
@@ -702,6 +813,7 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('input', (e) => {
   const t = e.target;
   if (t.dataset.in) inputs[t.dataset.in] = t.value;
+  else if (t.dataset.update) office.drafts[t.dataset.update] = t.value;
   else if (t.dataset.input === 'q') {
     ui.q = t.value;
     render();
@@ -737,11 +849,11 @@ document.addEventListener('change', async (e) => {
     const bad = checkFile(file);
     if (bad) return toast(bad);
     toast('מעלה את הקובץ…');
-    await saving(async () => {
+    (await saving(async () => {
       const row = await api.addDoc(id, kind, file);
       if (!data.docs.has(id)) data.docs.set(id, []);
       data.docs.get(id).unshift(row);
-    }, 'הקובץ נשמר בתיק');
+    })) && (await tell(id, 'doc', { letter: 'העליתי את המכתב.', poa: 'העליתי ייפוי כוח.', other: 'העליתי מסמך: ' + (file.name || '') }[kind] || 'העליתי מסמך.', byId(id)?.name || ''));
   } else if (sheet && t.dataset.draft) {
     sheet.draft[t.dataset.draft] = t.value;
     liveUpdate();
@@ -758,12 +870,16 @@ function start() {
     const cases = demoCases();
     const seed = demoFiles(cases);
     api = demoApi({ ...seed, cases: linRows(cases), lin: true });
+    office.me = 'lin';
+    office.api = demoOffice('lin', cases);
     ui.role = 'lin';
     ui.screen = 'main';
     render();
     return loadAll();
   }
   api = realApi(headers);
+  office.me = 'lin';
+  office.api = realOffice(token);
   const h = new URLSearchParams(location.hash.slice(1));
   if (location.hash) history.replaceState(null, '', location.pathname);
   if (h.get('error_code') || h.get('error')) {

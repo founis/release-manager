@@ -9,6 +9,7 @@ export const SITE_FORMS = [
   { slug: 'lost-access', label: 'פייסבוק / אינסטגרם: איבוד גישה', problems: ['פייסבוק', 'אינסטגרם', 'עמוד עסקי'] },
   { slug: 'whatsapp', label: 'וואטסאפ: חשבון חסום', problems: ['וואטסאפ נחסם', 'וואטסאפ נפרץ'] },
   { slug: 'tiktok', label: 'טיקטוק: שחרור חשבון', problems: ['טיקטוק'] },
+  { slug: 'google', label: 'גוגל / ג׳ימייל / יוטיוב: שחרור חשבון', problems: ['גוגל / ג׳ימייל', 'יוטיוב'] },
   { slug: 'meta-verification', label: 'אימות עסק במטא', problems: ['אימות עסק'] },
 ];
 export const formUrl = (f) => `${APP}/form/${f.slug}/`;
