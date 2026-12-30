@@ -182,3 +182,25 @@ export function applyInbox(rows, cases) {
   }
   return [...changed.values()];
 }
+
+// Questionnaires that an older copy of the app (another device not updated yet) took as a plain site
+// form: the case is there, without the answers. rows: questionnaire forms already taken. Returns the
+// cases with the answers added. A questionnaire that is already on some case is left alone.
+export function healForms(rows, cases) {
+  const live = cases.filter((c) => !c.deleted);
+  const have = new Set(live.flatMap((c) => (c.forms || []).map((f) => f.no)));
+  const changed = new Map();
+  for (const row of [...rows].sort((a, b) => +b.id - +a.id)) {
+    const p = row.payload || {};
+    if (p.kind !== 'questionnaire' || p.test || !(+p.entry > 0) || have.has(+p.entry)) continue;
+    const at = live.find((c) => (c.inbox_ids || []).some((i) => +i === +row.id));
+    if (!at) continue;
+    const c = changed.get(at.id) || JSON.parse(JSON.stringify(at));
+    const f = readQuestionnaire(p, isoOr(p.at, isoOr(row.created_at, new Date().toISOString())));
+    c.forms = [f, ...(c.forms || [])];
+    if (c.stage === 'new') markForm(c, f.at, 'מילא שאלון באתר: ' + formLabel(f.slug));
+    have.add(f.no);
+    changed.set(c.id, c);
+  }
+  return [...changed.values()];
+}

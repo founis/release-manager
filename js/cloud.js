@@ -4,7 +4,7 @@
 import { state, setCfg, replaceAll, putMany, refresh, setPushHook, setProductsHook, currentSession, setNumbers } from './store.js';
 import { fromLegacy } from './model.js';
 import { nowIso } from './util.js';
-import { applyInbox } from './inbox.js';
+import { applyInbox, healForms } from './inbox.js';
 import { mergeDebts, rowOf, setDebtHook } from './debts.js';
 import { CLOUD_URL, CLOUD_KEY, authCall, sessionFrom, roleOf, LIN_SESSION_KEY } from './backend.js';
 
@@ -256,6 +256,23 @@ export async function pull() {
 
 async function takeInbox() {
   if (!state.cfg.session) return;
+  await takeNew();
+  await completeForms();
+}
+
+async function completeForms() {
+  const res = await fetch(base() + '/rest/v1/inbox?select=id,created_at,payload&payload->>kind=eq.questionnaire&done_at=not.is.null&test=is.false&order=id.desc&limit=60', {
+    headers: await headers(),
+  });
+  if (!res.ok) return;
+  const rows = await res.json();
+  const changed = Array.isArray(rows) ? healForms(rows, state.cases) : [];
+  if (!changed.length) return;
+  putMany(changed);
+  await upsert(changed);
+}
+
+async function takeNew() {
   const res = await fetch(base() + '/rest/v1/inbox?select=id,created_at,source,payload&done_at=is.null&test=is.false&order=id.asc&limit=100', {
     headers: await headers(),
   });
