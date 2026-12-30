@@ -39,6 +39,10 @@ export function sameName(a, b) {
 }
 
 // Some receipts carry the client's ID number inside the name. The screen shows only the name.
+// The same phone (its last eight digits) or the same mail address is the same person, whatever the name.
+const digits = (p) => String(p || '').replace(/\D/g, '').slice(-8);
+const mail = (e) => String(e || '').trim().toLowerCase();
+const known = (m, r) => (r.tel && r.tel.length === 8 && r.tel === m.tel) || (r.mail && r.mail === m.mail);
 const clean = (n) => String(n || '').replace(/\b\d{7,9}\b/g, '').replace(/\s+/g, ' ').trim();
 
 const live = (d) => d && d.kind === 'doc' && !d.internal && +d.status !== 3 && +d.status !== 4;
@@ -64,14 +68,14 @@ export function receipts(docs) {
     const kind = d.biz === 'sf' ? 'rel' : kindOf(what) || 'mkt';
     const vatPart = d.biz === 'sf' ? 0 : +d.type === 400 ? 18 / 118 : +d.vat / (+d.ex_vat + +d.vat) || 0;
     d.pay.forEach(([day, way, sum], i) => {
-      if (sum) out.push({ id: d.id + ':' + i, doc: d.id, day, sum: +sum, vat: sum * vatPart, name: clean(d.client), what, kind, way: +way, src: d.biz, key, number: d.number, part: d.pay.length > 1 ? i + 1 + ' מתוך ' + d.pay.length : '' });
+      if (sum) out.push({ id: d.id + ':' + i, doc: d.id, day, sum: +sum, vat: sum * vatPart, name: clean(d.client), what, kind, way: +way, src: d.biz, key, number: d.number, tel: digits(d.tel), mail: mail(d.mail), part: d.pay.length > 1 ? i + 1 + ' מתוך ' + d.pay.length : '' });
     });
   }
   return out;
 }
 
 // All the money, each shekel once. cases: the release clients with the payments he wrote.
-// A payment on a case is the same money as a receipt when the name fits, or when the sum is equal,
+// A payment on a case is the same money as a receipt when the phone, the mail or the name fits, or when the sum is equal,
 // the day close and part of the name fits. Equal sums on nearly the same day under different names
 // are only a suspicion: both stay counted, and the screen asks him. p.doc keeps his answer:
 // a receipt's id ("same money") or "none" ("two payments").
@@ -84,7 +88,7 @@ export function moneyIn(docs, cases) {
   const mine = [];
   for (const c of cases)
     (c.payments || []).forEach((p, i) => {
-      if (p.day && +p.amount) mine.push({ c, p, i, sum: +p.amount, name: c.name || '' });
+      if (p.day && +p.amount) mine.push({ c, p, i, sum: +p.amount, name: c.name || '', tel: digits(c.phone), mail: mail(c.email) });
     });
   const owner = new Map(); // document -> case
   const take = (m, id) => {
@@ -106,6 +110,8 @@ export function moneyIn(docs, cases) {
     }
   };
   const same = (m, r) => Math.abs(left.get(r.doc) - m.sum) < 2;
+  pass((m, r) => known(m, r) && same(m, r));
+  pass((m, r) => known(m, r));
   pass((m, r, gap) => sameName(m.name, r.name) === 2 && same(m, r));
   pass((m, r, gap) => sameName(m.name, r.name) === 2 && gap <= 21);
   pass((m, r, gap) => sameName(m.name, r.name) === 1 && same(m, r) && gap <= 10 && (r.src === 'sf' || r.kind === 'rel' || words(m.name).length === 1));

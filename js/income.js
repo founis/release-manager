@@ -30,7 +30,7 @@ export function mergeIncome(b, f) {
 // card payment on the day of the document], and the receipts the copy never had.
 function addPays(by, x) {
   if (!x) return;
-  const [texts, groups, add] = x;
+  const [texts, groups, add, contacts = []] = x;
   const no = new Map([...by.values()].map((d) => [d.biz + d.type + '-' + +d.number, d]));
   const day = (n) => '20' + String(n).slice(0, 2) + '-' + String(n).slice(2, 4) + '-' + String(n).slice(4, 6);
   for (const [k, g] of Object.entries(groups)) {
@@ -52,6 +52,12 @@ function addPays(by, x) {
     const id = 'r' + n;
     by.set(id, { id, kind: 'doc', biz: 'hm', type: 400, number: String(n), date: day(date), status: 1, client_id: of.client_id, client: of.client, client_tax: of.client_tax, ex_vat: 0, vat: 0, opened: 0, internal: !!of.internal, what: texts[w] || '', pay: pay.map(([a, y, s]) => [a ? day(a) : day(date), y, s]) });
   }
+  // Phone and mail of clients, given by the number of one document of theirs.
+  const of = new Map();
+  for (const d of by.values()) of.set(d.biz + +d.number, d);
+  const contact = new Map();
+  for (const [n, tel, mail] of contacts) if (of.has(n)) contact.set(clientKey(of.get(n)), { tel, mail });
+  for (const d of [...by.values()]) if (d.tel === undefined && contact.has(clientKey(d))) by.set(d.id, { ...d, ...contact.get(clientKey(d)) });
 }
 async function loadFresh() {
   if (!server) return;
