@@ -1,7 +1,8 @@
 // The controller: which screen is shown, what each tap does, timers and sync.
 import { $, $$, esc, today, nowIso, normPhone, waNumber, telHref, money, fmtMoment, fmtDay, dayOf, addDays } from './util.js';
 import { state, load, loadDemo, onChange, commit, remove, byId, visible, setCfg, setProducts, backupJson, importJson, refresh, currentSession } from './store.js';
-import { cloud, configured, pull, connect, connectLink, readConnectCode, signIn, signOut, headers, onPulled } from './cloud.js';
+import { cloud, configured, pull, connect, connectLink, readConnectCode, signIn, signOut, headers, onPulled, secondStep } from './cloud.js';
+import { knownHere, remember, status as codeStatus, askCode } from './verify.js';
 import * as F from './casefile.js';
 import { useIncomeApi, realIncomeApi, loadIncome } from './income.js';
 import { realApi, demoApi, checkFile } from './shared.js';
@@ -52,10 +53,49 @@ function viewHtml() {
 }
 
 // Without a sign-in on this device the app shows only the sign-in screen: no clients, no money.
-const gated = () => configured() && !currentSession();
+const gated = () => configured() && (!currentSession() || !secondStep.ok);
+// The second step: an approved sign-in opens at once and is checked again in the background.
+let stepping = null;
+function step2() {
+  if (!configured() || !currentSession()) return;
+  if (!stepping) stepping = runStep2().finally(() => (stepping = null));
+}
+async function runStep2() {
+  const el = $('#app');
+  try {
+    const t = (await headers()).Authorization.slice(7);
+    if (!currentSession()) return renderView();
+    if (knownHere(t) && !secondStep.ok) {
+      secondStep.ok = true;
+      renderView();
+      pull();
+    }
+    const st = await codeStatus(t);
+    if (st.ok) remember(t, true);
+    else {
+      remember(t, false);
+      secondStep.ok = false;
+      if (sheet) closeSheet();
+      document.body.classList.add('gated');
+      el.dataset.view = 'code';
+      $('#nav').innerHTML = '';
+      await askCode(el, t, st.mail, () => (signOut(), location.reload()));
+    }
+    if (secondStep.ok) return;
+    secondStep.ok = true;
+    renderView();
+    pull();
+  } catch (e) {
+    if (secondStep.ok) return;
+    el.dataset.view = 'code';
+    document.body.classList.add('gated');
+    el.innerHTML = `<div class="gate"><h1>אי אפשר לבדוק את הכניסה</h1><p class="hint">${esc(e.message)}</p><button class="btn primary" data-act="step2">לנסות שוב</button></div>`;
+  }
+}
 
 function renderGate() {
   document.body.classList.add('gated');
+  if (currentSession()) return step2WaitView();
   // Redraws (timers, sync) never wipe what he is typing.
   if ($('#app').dataset.view === 'gate') return;
   if (sheet) closeSheet();
@@ -64,6 +104,15 @@ function renderGate() {
   $('#nav').innerHTML = '';
   const first = state.cfg.signinEmail ? '#g_pw' : '#g_email';
   setTimeout(() => $(first)?.focus(), 50);
+}
+
+// Between the password and the code (or while an approved sign-in is being read).
+function step2WaitView() {
+  const el = $('#app');
+  if (el.dataset.view === 'code' || el.dataset.view === 'wait') return;
+  el.dataset.view = 'wait';
+  $('#nav').innerHTML = '';
+  el.innerHTML = '<div class="gate"><p class="hint">בודק את הכניסה…</p></div>';
 }
 
 document.addEventListener('submit', async (e) => {
@@ -82,7 +131,9 @@ document.addEventListener('submit', async (e) => {
     // Lin's login is sent to her own screen and is never kept here, her email included.
     if (!currentSession()) return;
     setCfg({ signinEmail: email });
+    secondStep.ok = false;
     renderView();
+    step2();
   } catch (err) {
     msg.textContent = err.message || 'הכניסה נכשלה';
     go.disabled = false;
@@ -482,6 +533,7 @@ const firstName = (c) => (c.name || fmtPhoneShort(c.phone) || 'ללא שם').tri
 const fmtPhoneShort = (p) => (p || '').replace(/\D/g, '').slice(-4);
 
 const actions = {
+  step2: () => ($('#app').dataset.view = '', step2(), renderView()),
   more: () => openSheet('more'),
   entryRetry(el) {
     office.full.delete(+el.dataset.n);
@@ -1367,7 +1419,7 @@ lockScreen();
 
 // An old "connect" link opens the app and nothing more: the database is fixed, he only signs in.
 if (location.hash.includes('connect=')) history.replaceState(null, '', location.pathname);
-if (configured()) pull();
+if (configured()) step2();
 
 if (state.cfg.migratedFrom && !state.cfg.migratedShown && !demo) {
   setCfg({ migratedShown: true });

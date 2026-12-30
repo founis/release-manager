@@ -8,6 +8,7 @@ import { icon } from './icons.js';
 import { CLOUD_KEY, authCall, sessionFrom, roleOf, LIN_SESSION_KEY } from './backend.js';
 import { realApi, demoApi, checkFile, normInvoice, LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 import { demoCases, demoFiles, linRows } from './demo.js';
+import { knownHere, remember, status as codeStatus, askCode } from './verify.js';
 import { office, loadOffice, realOffice, demoOffice, entriesOf, entryHtml, entryText, fillEntries, openFile, threadHtml, updatesOf, unreadOf, unreadAll } from './office.js';
 
 const demo = new URLSearchParams(location.search).has('demo');
@@ -64,6 +65,7 @@ async function headers(extra = {}) {
 }
 
 function signOut() {
+  codeOk = false;
   const s = session.get();
   // His exit from her screen ends only this sign-in, so his app stays signed in.
   const scope = isOwner() ? '?scope=local' : '';
@@ -78,7 +80,9 @@ function signOut() {
 
 // ---------- data ----------
 
+let codeOk = false; // the second step of the sign-in is done
 async function loadAll() {
+  if (!demo && !codeOk) return;
   try {
     const [cases, files, invoices, docs] = await Promise.all([api.cases(), api.files(), api.invoices(), api.docs()]);
     data.cases = cases;
@@ -785,6 +789,21 @@ const actions = {
 async function enter(s) {
   const role = await roleOf(s);
   session.set(s);
+  // The second step: the code from her email, once for each sign-in.
+  const st = await codeStatus(s.access_token).catch((e) => {
+    if (e.status) throw e;
+    return { ok: knownHere(s.access_token) };
+  });
+  remember(s.access_token, st.ok);
+  if (!st.ok) {
+    ui.screen = 'code';
+    $('#nav').innerHTML = '';
+    document.body.classList.add('gated');
+    await askCode($('#app'), s.access_token, st.mail, signOut);
+    document.body.classList.remove('gated');
+    s = session.get() || s;
+  }
+  codeOk = true;
   ui.role = role;
   ui.roleKnown = true;
   ui.msg = '';
@@ -908,8 +927,8 @@ function start() {
         ui.screen = 'signin';
         render();
       } else {
-        ui.screen = 'main';
-        data.error = e.message;
+        ui.screen = 'signin';
+        ui.msg = e.message;
         render();
       }
     });

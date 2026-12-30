@@ -9,6 +9,8 @@ import { mergeDebts, rowOf, setDebtHook } from './debts.js';
 import { CLOUD_URL, CLOUD_KEY, authCall, sessionFrom, roleOf, LIN_SESSION_KEY } from './backend.js';
 
 export const cloud = { status: 'off', error: '' };
+// Nothing is asked from the database until the second step of the sign-in is done (js/verify.js).
+export const secondStep = { ok: false };
 
 // The one database this app ever talks to is fixed in backend.js.
 export { CLOUD_URL };
@@ -52,6 +54,7 @@ export async function signUp(email, password) {
 
 // Signing out also ends the session in the database, so a copied token stops working.
 export function signOut() {
+  secondStep.ok = false;
   const s = state.cfg.session;
   if (s && s.access_token)
     fetch(base() + '/auth/v1/logout', { method: 'POST', headers: { apikey: CLOUD_KEY, Authorization: 'Bearer ' + s.access_token } }).catch(() => {});
@@ -166,7 +169,7 @@ let pulling = false;
 let pulledHook = async () => {};
 export const onPulled = (fn) => (pulledHook = fn);
 export async function pull() {
-  if (!configured() || state.cfg.demo || pulling) return false;
+  if (!configured() || state.cfg.demo || pulling || !secondStep.ok) return false;
   // Every table answers only his login, so without it nothing is asked and nothing is sent.
   if (!currentSession()) {
     setStatus('login');

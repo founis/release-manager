@@ -842,3 +842,8 @@ body.gated { padding-right: 0; }
 body.lin .tally.t5 button:last-child { grid-column: auto / -1; }
 @media (max-width: 639px) { body.lin .tally.t5 button:last-child { grid-column: 2 / -1; } }
 @media (min-width: 1024px) { body.lin .tally.t5 button:last-child { grid-column: auto; } body.lin.ws-open .tally.t5 button:last-child { grid-column: 1 / -1; } }
+
+/* The code step of the sign-in */
+.input.code { font-size: 28px; font-weight: 600; letter-spacing: .35em; text-align: center; }
+.gate-links { display: flex; justify-content: space-between; gap: 12px; margin-top: 18px; font-size: 14.5px; }
+.gate .gate-links .btn { width: auto; }
