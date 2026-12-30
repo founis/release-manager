@@ -6,6 +6,7 @@
 import { newCase, addLog, markForm, isWon, isRunning, caseNo } from './model.js';
 import { normPhone } from './util.js';
 import { parseLead } from './parse.js';
+import { readQuestionnaire, formLabel } from './siteforms.js';
 
 const text = (v, n = 600) => String(v ?? '').trim().slice(0, n);
 const isoOr = (v, fallback) => (v && !isNaN(Date.parse(v)) ? new Date(v).toISOString() : fallback);
@@ -34,6 +35,23 @@ export function siteSource(t = {}) {
 function read(row) {
   const p = row.payload || {};
   const at = isoOr(p.at, isoOr(row.created_at, new Date().toISOString()));
+  // A questionnaire from the site is the same step as the Google details form, with every answer.
+  if (p.kind === 'questionnaire') {
+    const form = readQuestionnaire(p, at);
+    const label = formLabel(form.slug);
+    return {
+      kind: 'gform',
+      at,
+      name: text(p.name, 80),
+      phones: phonesOf([].concat(p.phones || [], p.phone || [])),
+      email: text(p.email, 120).toLowerCase(),
+      problem: problemOf(form.slug === 'meta-verification' ? 'אימות עסק' : '', p.platform, label),
+      channel: 'טופס באתר',
+      note: '',
+      form,
+      logText: 'מילא שאלון באתר: ' + label,
+    };
+  }
   if (row.source === 'gform') {
     const tab = text(p.tab, 80);
     const lines = [
@@ -126,7 +144,8 @@ export function applyInbox(rows, cases) {
       if (!c.name && f.name) c.name = f.name;
       if (!c.email && f.email) c.email = f.email;
       if ((!c.problem || c.problem === 'אחר') && f.problem !== 'אחר') c.problem = f.problem;
-      c.notes = (c.notes ? c.notes + '\n\n' : '') + f.note;
+      if (f.note) c.notes = (c.notes ? c.notes + '\n\n' : '') + f.note;
+      if (f.form) c.forms = [f.form, ...(c.forms || [])];
       c.inbox_ids = [...(c.inbox_ids || []), id];
       changed.set(c.id, c);
       work = work.map((x) => (x.id === c.id ? c : x));
@@ -147,10 +166,11 @@ export function applyInbox(rows, cases) {
       email: f.email || (prev && prev.email) || '',
       stage: site ? 'new' : 'talking',
       source: site ? f.source : prev && before.some(isWon) ? 'לקוח חוזר' : '',
-      channel: site ? 'טופס באתר' : 'אחר',
+      channel: site ? 'טופס באתר' : f.channel || 'אחר',
       problem: f.problem,
       entered_at: f.at,
       notes: f.note,
+      ...(f.form ? { forms: [f.form] } : {}),
       log: [{ at: f.at, text: back ? first + '. ' + back : first }],
       inbox_ids: [id],
       form_at: site ? null : f.at,

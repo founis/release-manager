@@ -17,9 +17,10 @@ import { products, productOf, productOptions, amounts, firstPay } from './produc
 import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoiceCheck, searchWords, hasApi } from './casefile.js';
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 import { income, monthIncome, marketingClients, clientDocs, incomeMonths, freshness, amountOf, isOpenDoc, hasData, missingRows, DOC_NAMES, openInvoicesByClient } from './income.js';
+import { SITE_FORMS, formUrl, formLabel, formMessage, entryUrl, allForms } from './siteforms.js';
 import { openDebts, debtById, paidOf, leftOf } from './debts.js';
 
-export const VERSION = '4.13.1';
+export const VERSION = '4.14.0';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -444,9 +445,10 @@ export function leadsView(filter, q) {
 
 // ---------- טפסים ----------
 
-// Everyone who filled the Google details form and has not paid yet waits here. "שילם" writes the
+// Everyone who filled a details form (on the site or in Google) and has not paid yet waits here. "שילם" writes the
 // payment down, and only then the person moves on to the clients. Below them, anyone already here
-// who sent another form that he has not looked at yet.
+// who sent another form that he has not looked at yet, then every questionnaire ever filled on
+// the site, and the six forms to send.
 export function formsData() {
   const all = visible();
   const waiting = all.filter(inForms).sort((a, b) => (a.form_at || '').localeCompare(b.form_at || ''));
@@ -470,16 +472,28 @@ function formPayRow(c) {
   </div>`;
 }
 
+function siteFormRow({ c, f }) {
+  const state = isOpen(c) ? (inForms(c) ? FORM_LABEL : STAGES[c.stage]) : isWon(c) ? 'לקוח' : STAGES.lost;
+  return `<div class="row" role="button" tabindex="0" data-act="open" data-id="${c.id}">
+    ${avatar(c)}<div class="main"><div class="t">${who(c)}</div><div class="m">${esc(formLabel(f.slug))}</div><div class="chipline"><span class="tag${isWon(c) ? ' green' : isOpen(c) ? ' blue' : ''}">${state}</span> <span class="small">${esc(fmtMoment(f.at))}</span></div></div>
+  </div>`;
+}
+
+const sendFormRow = (f) => `<div class="row sendform"><div class="main"><div class="t">${esc(f.label)}</div>
+    <div class="actions wrap"><a class="btn small-btn" href="https://wa.me/?text=${encodeURIComponent(formMessage(f))}" target="_blank" rel="noopener noreferrer">${icon('wa', 'sm')}וואטסאפ</a><button class="btn small-btn" data-act="copy" data-v="${esc(formUrl(f))}">העתקת קישור</button><a class="btn small-btn" href="${esc(formUrl(f))}" target="_blank" rel="noopener noreferrer">פתיחה</a></div></div></div>`;
+
 export function formsView(q) {
   const { waiting, sent } = formsData();
   const n = waiting.length;
+  const filled = allForms(visible());
   const body =
-    n || sent.length
+    (n || sent.length
       ? cols(
           section('מחכים לתשלום', waiting.map(formPayRow), '', ['form', 'blue']),
           section('שלחו עוד טופס', sent.map(formRow), '', ['inbox', 'amber'])
         )
-      : `<div class="sec list empty"><b>אין כרגע מי שמילא טופס</b>כשמישהו ממלא את טופס הפרטים בגוגל, הוא מגיע לכאן לבד עם מה שמילא. כשהוא משלם לוחצים "שילם", רושמים כמה ואיך, והוא עובר ללקוחות.</div>`;
+      : `<div class="sec list empty"><b>אין כרגע מי שמחכה לתשלום</b>כשמישהו ממלא שאלון באתר או בגוגל, הוא מגיע לכאן לבד עם מה שמילא. כשהוא משלם לוחצים "שילם", רושמים כמה ואיך, והוא עובר ללקוחות.</div>`) +
+    cols(section('כל השאלונים מהאתר', filled.map(siteFormRow), '', ['clip', 'blue']), section('שליחת שאלון ללקוח', SITE_FORMS.map(sendFormRow), '', ['wa', 'green']));
   return (
     header('טפסים', n ? plural(n, 'אחד מילא טופס ומחכה לתשלום', 'מילאו טופס ומחכים לתשלום') : 'אין מי שמחכה לתשלום') +
     searchBox(q) +
@@ -1202,6 +1216,8 @@ function moneyBox(c) {
   </div>`;
 }
 
+const filledWhere = (c) => ((c.forms || []).length ? 'מה שמילא נמצא למטה, תחת "השאלון".' : 'מה שמילא כתוב בהערות למטה.');
+
 export function caseSheet(c) {
   let hero = '';
   if (c.stage === 'new') {
@@ -1276,9 +1292,9 @@ export function caseSheet(c) {
 
   // A form that came in by itself and he has not looked at yet. What it said is in the notes.
   const formNote = inForms(c)
-    ? `<div class="card"><h4>מילא טופס ${ago(c.form_at)}, מחכה לתשלום</h4><p class="hint" style="margin:0">מה שמילא כתוב בהערות למטה. כשהוא משלם, לוחצים למטה "שילם: העברה ללקוחות" ורושמים כמה שילם ואיך.</p></div>`
+    ? `<div class="card"><h4>מילא טופס ${ago(c.form_at)}, מחכה לתשלום</h4><p class="hint" style="margin:0">${filledWhere(c)} כשהוא משלם, לוחצים למטה "שילם: העברה ללקוחות" ורושמים כמה שילם ואיך.</p></div>`
     : c.form_pending_at
-    ? `<div class="card"><h4>מילא טופס ${ago(c.form_pending_at)}</h4><p class="hint" style="margin:0">מה שמילא כתוב בהערות למטה.</p><div class="actions"><button class="btn primary" data-act="formSeen" data-id="${c.id}">${icon('check', 'sm')}ראיתי</button></div></div>`
+    ? `<div class="card"><h4>מילא טופס ${ago(c.form_pending_at)}</h4><p class="hint" style="margin:0">${filledWhere(c)}</p><div class="actions"><button class="btn primary" data-act="formSeen" data-id="${c.id}">${icon('check', 'sm')}ראיתי</button></div></div>`
     : '';
 
   const log = (c.log || []).slice(0, 30).map((l) => `<li><span class="x">${esc(l.text)}</span><span class="w">${esc(fmtMoment(l.at))}</span></li>`).join('');
@@ -1289,11 +1305,31 @@ export function caseSheet(c) {
     <div><span class="tag ${isWon(c) ? 'green' : c.stage === 'lost' ? '' : 'blue'}">${isWon(c) ? 'לקוח' : 'פנייה: ' + (inForms(c) ? FORM_LABEL : STAGES[c.stage])}</span> ${caseNo(c) ? `<span class="tag">פנייה מס׳ ${caseNo(c)}</span> ` : ''}${c.stage === 'new' ? timerChip(c) : ''}</div>
     ${formNote}${hero}${contact}${personCard(c)}${flow}
     ${kv ? `<div class="card"><h4>פרטים</h4><dl class="kv">${kv}</dl>${!c.problem || !c.source ? `<button class="btn ghost" style="margin-top:10px;width:100%" data-act="edit" data-id="${c.id}">להשלים פרטים חסרים</button>` : ''}</div>` : `<div class="card"><button class="btn" style="width:100%" data-act="edit" data-id="${c.id}">להוסיף פרטים</button></div>`}
-    ${acctCard(c)}${isWon(c) ? linCard(c) : ''}${docsCard(c)}
+    ${formsCard(c)}${acctCard(c)}${isWon(c) ? linCard(c) : ''}${docsCard(c)}
     ${pays}
     <div class="card"><h4>הערות</h4><textarea class="input" data-note="${c.id}" placeholder="מה סיכמתם, מה חסר, כל דבר שחשוב לזכור">${esc(c.notes)}</textarea></div>
     <div class="card"><h4>מה קרה עד עכשיו</h4><ul class="timeline">${log}</ul></div>
     <div class="actions">${undo}<button class="btn danger ghost" data-act="delete" data-id="${c.id}">מחיקת ${isWon(c) ? 'הלקוח' : 'הפנייה'}</button></div>`;
+}
+
+// The questionnaires he filled on the site, with every answer. The ID number and the files are not
+// copied here: they stay on the site, encrypted, and open there.
+function formsCard(c) {
+  return (c.forms || [])
+    .map((f, i) => {
+      let sec = '';
+      const rows = f.answers
+        .map(([s, q, a]) => {
+          const h = s !== sec ? `<h5>${esc((sec = s))}</h5>` : '';
+          const v = !a ? '<span class="faint">לא מולא</span>' : isUrl(a) ? `<a href="${esc(a)}" target="_blank" rel="noopener noreferrer" dir="ltr">${esc(a)}</a>` : `<bdi>${esc(a)}</bdi>`;
+          return `${h}<div class="qa"><span>${esc(q)}</span><b>${v}</b></div>`;
+        })
+        .join('');
+      return `<div class="card"><h4>השאלון: ${esc(formLabel(f.slug))}</h4><p class="hint" style="margin:0">מולא ${esc(fmtMoment(f.at))}${f.files ? ', ' + plural(f.files, 'קובץ אחד מצורף', 'קבצים מצורפים') : ''}. הקבצים ותעודת הזהות שמורים באתר.</p>
+        <details class="qform"${i ? '' : ' open'}><summary>התשובות</summary>${rows}</details>
+        ${f.no ? `<div class="actions"><a class="btn" href="${esc(entryUrl(f.no))}" target="_blank" rel="noopener noreferrer">${icon('clip', 'sm')}הקבצים והשאלון המלא באתר</a></div>` : ''}</div>`;
+    })
+    .join('');
 }
 
 // ---------- One person, every inquiry (תיק לקוח) ----------

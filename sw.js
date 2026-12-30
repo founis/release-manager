@@ -1,10 +1,10 @@
 /* Service worker: the newest version from the network first, the saved copy when offline.
    (The old cache-first worker kept serving stale pages after an update.) */
-const CACHE = 'rm4-38';
+const CACHE = 'rm4-39';
 const SHELL = [
   './', 'index.html', 'manifest.json', 'icon.png', 'css/app.css',
   'js/app.js', 'js/util.js', 'js/model.js', 'js/store.js', 'js/cloud.js', 'js/views.js',
-  'js/icons.js', 'js/parse.js', 'js/demo.js', 'js/products.js', 'js/inbox.js',
+  'js/icons.js', 'js/parse.js', 'js/demo.js', 'js/products.js', 'js/inbox.js', 'js/siteforms.js',
   'js/backend.js', 'js/shared.js', 'js/casefile.js', 'js/income.js', 'js/debts.js', 'lin.html', 'js/lin.js', 'logo.png',
 ];
 

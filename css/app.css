@@ -600,3 +600,17 @@ a.btn { text-decoration: none; }
 .strip span { flex: 1; min-width: 0; }
 .strip b { color: var(--ink); font-weight: 700; }
 .strip:active { filter: brightness(.97); }
+
+/* ---------- Questionnaires from the site ---------- */
+.qform { margin-top: 10px; }
+.qform summary { cursor: pointer; font-weight: 600; font-size: 14.5px; padding: 4px 0; }
+.qform h5 { margin: 14px 0 2px; font-size: 13.5px; font-weight: 600; color: var(--signal-ink); }
+.qform .qa { padding: 8px 0; border-top: 1px solid var(--line); }
+.qform .qa span { display: block; font-size: 13px; color: var(--muted); }
+.qform .qa b { display: block; font-weight: 500; font-size: 15px; white-space: pre-line; overflow-wrap: anywhere; }
+.qform .qa b .faint { display: inline; font-size: 14px; }
+.qform .qa a { color: var(--signal-ink); }
+.row.sendform { cursor: default; }
+.row.sendform .actions { margin-top: 8px; }
+.row.sendform .t { white-space: normal; }
+a.btn { color: inherit; text-decoration: none; }

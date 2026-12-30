@@ -8,6 +8,7 @@ import { realApi, demoApi, checkFile } from './shared.js';
 import * as M from './model.js';
 import * as V from './views.js';
 import { parseLead } from './parse.js';
+import { formsFor, formMessage } from './siteforms.js';
 import { icon } from './icons.js';
 import { demoCases, demoProducts, demoFiles, demoIncome, demoDebts } from './demo.js';
 import { debtById, newDebtId, putDebt, leftOf } from './debts.js';
@@ -24,7 +25,8 @@ let tidy = null; // { ids, skip, history, counts, front, pending, lockUntil }
 const TABS = [
   ['today', 'היום', 'today'],
   ['leads', 'פניות', 'inbox'],
-  // Filled the Google details form and waits for the payment: the step between an inquiry and a client.
+  // Filled a details form (on the site or in Google) and waits for the payment, every questionnaire
+  // from the site, and the links to send.
   ['forms', 'טפסים', 'form'],
   ['clients', 'לקוחות', 'people'],
   // Clients whose account came back and who owe nothing move here, out of the working list.
@@ -242,6 +244,7 @@ function waTemplates(c) {
   if (!M.isWon(c)) {
     return [
       ...(c.stage === 'quoted' && +c.amount > 0 ? [{ label: 'הצעת המחיר', text: quoteText(c, n, about) }] : []),
+      ...formsFor(c.problem).map((f) => ({ label: 'שאלון. ' + f.label, text: formMessage(f, n) })),
       { label: 'מענה ראשון', text: `היי${n}, ראיתי את הפנייה שלך לגבי ${about}. אפשר לדבר עכשיו כמה דקות?` },
       { label: 'לא הצלחתי להשיג', text: `היי${n}, ניסיתי להתקשר אליך לגבי ${about}. מתי נוח לך שנדבר?` },
       { label: 'מעקב אחרי הצעת מחיר', text: `היי${n}, רציתי לבדוק אם נשארו שאלות לגבי ההצעה. אפשר להתחיל כבר היום.` },
