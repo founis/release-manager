@@ -1,11 +1,9 @@
 <?php
-/* The client questionnaires at app.cyberguard.co.il/form/<name>/. The forms themselves, the answers and
-   the files belong to the WordPress plugin "CyberGuard Forms" on cyberguard.co.il, in the same hosting
-   space: this file only opens them under this address. */
-$root = dirname(__DIR__, 2) . '/httpdocs';
+/* The client questionnaires at /form/<name>/ and the app's own requests at /form/api/. Everything runs from
+   the engine folder here; the answers and the files are kept in ../app-data, outside the public folder. */
 $path = trim((string) parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH), '/');
 if (preg_match('#^form/assets/([a-z0-9-]+\.(css|js|woff2))$#i', $path, $m)) {
-	$f = $root . '/wp-content/plugins/cyberguard-forms/assets/' . $m[1];
+	$f = dirname(__DIR__) . '/engine/assets/' . $m[1];
 	if (!is_file($f)) { http_response_code(404); exit; }
 	header('Content-Type: ' . ['css' => 'text/css; charset=utf-8', 'js' => 'text/javascript; charset=utf-8', 'woff2' => 'font/woff2'][strtolower($m[2])]);
 	header('Cache-Control: public, max-age=604800');
@@ -13,9 +11,12 @@ if (preg_match('#^form/assets/([a-z0-9-]+\.(css|js|woff2))$#i', $path, $m)) {
 	readfile($f);
 	exit;
 }
-if (!preg_match('#^form/(api/)?[a-z-]+$#', $path) || !is_file($root . '/wp-load.php')) { http_response_code(404); header('Content-Type: text/html; charset=utf-8'); exit('<!DOCTYPE html><html lang="he" dir="rtl"><meta charset="utf-8"><title>CyberGuard</title><p style="font:18px Arial;padding:24px">השאלון לא נמצא. אפשר להתקשר אלינו: 052-3001030</p></html>'); }
-define('CGF_APP', true);
-define('DONOTCACHEPAGE', true);
-$_SERVER['HTTP_HOST'] = $_SERVER['SERVER_NAME'] = 'cyberguard.co.il';
-require $root . '/wp-load.php';
-http_response_code(404); // the plugin answers and stops; getting here means there is no such form
+if (preg_match('#^form/(api/)?[a-z-]+$#', $path)) {
+	define('CGF_APP', true);
+	require dirname(__DIR__) . '/engine/start.php';
+	register_shutdown_function(function () { if (function_exists('fastcgi_finish_request')) fastcgi_finish_request(); cgf_chores(); });
+	cgf_do('init');
+}
+http_response_code(404);
+header('Content-Type: text/html; charset=utf-8');
+echo '<!DOCTYPE html><html lang="he" dir="rtl"><meta charset="utf-8"><title>CyberGuard</title><p style="font:18px Arial;padding:24px">השאלון לא נמצא. אפשר להתקשר אלינו: 052-3001030</p></html>';

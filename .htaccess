@@ -4,6 +4,7 @@ RewriteCond %{HTTPS} !=on
 RewriteCond %{HTTP:X-Forwarded-Proto} !=https
 RewriteCond %{REQUEST_URI} !^/\.well-known/
 RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+RewriteRule ^engine(/|$) - [F]
 RewriteRule ^form(/.*)?$ form/index.php [L]
 RewriteRule (^|/)\.(?!well-known) - [F]
 <IfModule mod_headers.c>

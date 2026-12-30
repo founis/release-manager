@@ -1,4 +1,4 @@
-// The questionnaires at app.cyberguard.co.il/form/ (WordPress plugin "CyberGuard Forms"): their addresses,
+// The questionnaires at app.cyberguard.co.il/form/ (the engine folder here): their addresses,
 // and the filled ones as they are kept on a case (case.forms, newest first). The files (license,
 // passport, screenshots) and the ID number stay on the site, and open there with his login.
 const APP = 'https://app.cyberguard.co.il';
