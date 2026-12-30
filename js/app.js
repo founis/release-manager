@@ -11,7 +11,7 @@ import * as V from './views.js';
 import { parseLead } from './parse.js';
 import { formsFor, formMessage } from './siteforms.js';
 import { icon } from './icons.js';
-import { office, loadOffice, realOffice, demoOffice, entryText, fillEntries, openFile, unreadOf, unreadAll } from './office.js';
+import { office, loadOffice, realOffice, demoOffice, entryText, fillEntries, openFile, entriesOf, unreadOf, unreadAll } from './office.js';
 import { demoCases, demoProducts, demoFiles, demoIncome, demoDebts } from './demo.js';
 import { debtById, newDebtId, putDebt, leftOf } from './debts.js';
 import { products, productById, productOf, productFor, amounts, firstPay, snapshot } from './products.js';
@@ -60,6 +60,15 @@ function screenHtml() {
 const gated = () => configured() && (!currentSession() || !secondStep.ok);
 // The second step: an approved sign-in opens at once and is checked again in the background.
 let stepping = null;
+// The link in the questionnaire mail (?form=7) opens that client.
+function openFromLink() {
+  const no = +new URLSearchParams(location.search).get('form') || 0;
+  if (!no || !office.loaded) return;
+  history.replaceState(null, '', location.pathname);
+  const c = visible().find((x) => entriesOf(x).some((e) => e.id === no));
+  if (c) openSheet('case', c.id);
+  else toast('השאלון עוד לא נכנס לתיק. הוא יופיע בסנכרון הבא');
+}
 function step2() {
   if (!configured() || !currentSession()) return;
   if (!stepping) stepping = runStep2().finally(() => (stepping = null));
@@ -1466,6 +1475,7 @@ useIncomeApi(demo ? { sync: async () => demoIncome().find((r) => r.id === 'sync'
 onPulled(async () => {
   await Promise.all([F.loadAll(), loadOffice()]);
   await loadIncome();
+  openFromLink();
   refresh();
 });
 office.me = 'owner';

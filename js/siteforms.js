@@ -1,7 +1,6 @@
 // The questionnaires at app.cyberguard.co.il/form/ (WordPress plugin "CyberGuard Forms"): their addresses,
 // and the filled ones as they are kept on a case (case.forms, newest first). The files (license,
 // passport, screenshots) and the ID number stay on the site, and open there with his login.
-const SITE = 'https://cyberguard.co.il';
 const APP = 'https://app.cyberguard.co.il';
 export const SITE_FORMS = [
   { slug: 'disabled', label: 'פייסבוק / אינסטגרם: חשבון הושבת', problems: ['פייסבוק', 'אינסטגרם', 'עמוד עסקי'] },
@@ -17,9 +16,6 @@ export const formLabel = (slug) => (SITE_FORMS.find((f) => f.slug === slug) || {
 export const formsFor = (problem) => SITE_FORMS.filter((f) => f.problems.includes(problem));
 export const formMessage = (f, name = '') =>
   `היי${name}, כדי שנוכל לטפל במקרה שלך נבקש למלא את השאלון הבא ביסודיות:\n${formUrl(f)}\nאם משהו לא ברור, אנחנו פה לעזור.`;
-// Always built here from the number, never taken from what came in.
-export const entryUrl = (no) => `${SITE}/wp-admin/admin.php?page=cyberguard-forms&entry=${Math.trunc(+no) || 0}`;
-
 const text = (v, n) => String(v ?? '').trim().slice(0, n);
 
 // One filled questionnaire from the inbox, in the shape kept on the case.

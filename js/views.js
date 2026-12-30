@@ -17,11 +17,11 @@ import { products, productOf, productOptions, amounts, firstPay } from './produc
 import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoiceCheck, searchWords, hasApi } from './casefile.js';
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
 import { income, monthIncome, marketingClients, clientDocs, incomeMonths, freshness, amountOf, isOpenDoc, hasData, missingRows, DOC_NAMES, openInvoicesByClient, lastMonths } from './income.js';
-import { SITE_FORMS, formUrl, formLabel, formMessage, entryUrl, allForms } from './siteforms.js';
+import { SITE_FORMS, formUrl, formLabel, formMessage, allForms } from './siteforms.js';
 import { office, entriesOf, entryHtml, threadHtml, unreadAll, unreadOf } from './office.js';
 import { openDebts, debtById, paidOf, leftOf } from './debts.js';
 
-export const VERSION = '4.19.0';
+export const VERSION = '4.19.1';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -560,8 +560,8 @@ export function formsView(q) {
           section('מחכים לתשלום', waiting.map(formPayRow), '', ['form', 'blue']),
           section('שלחו עוד טופס', sent.map(formRow), '', ['inbox', 'amber'])
         )
-      : `<div class="sec list empty"><b>אין כרגע מי שמחכה לתשלום</b>כשמישהו ממלא שאלון באתר או בגוגל, הוא מגיע לכאן לבד עם מה שמילא. כשהוא משלם לוחצים "שילם", רושמים כמה ואיך, והוא עובר ללקוחות.</div>`) +
-    cols(section('כל השאלונים מהאתר', filled.map(siteFormRow), '', ['clip', 'blue']), section('שליחת שאלון ללקוח', SITE_FORMS.map(sendFormRow), '', ['wa', 'green']));
+      : `<div class="sec list empty"><b>אין כרגע מי שמחכה לתשלום</b>כשמישהו ממלא שאלון, הוא מגיע לכאן לבד עם מה שמילא. כשהוא משלם לוחצים "שילם", רושמים כמה ואיך, והוא עובר ללקוחות.</div>`) +
+    cols(section('כל השאלונים שמולאו', filled.map(siteFormRow), '', ['clip', 'blue']), section('שליחת שאלון ללקוח', SITE_FORMS.map(sendFormRow), '', ['wa', 'green']));
   return (
     header('טפסים', n ? plural(n, 'אחד מילא טופס ומחכה לתשלום', 'מילאו טופס ומחכים לתשלום') : 'אין מי שמחכה לתשלום') +
     searchBox(q) +
@@ -1450,9 +1450,8 @@ function formsCard(c) {
           return `${h}<div class="qa"><span>${esc(q)}</span><b>${v}</b></div>`;
         })
         .join('');
-      return `<div class="card"><h4>השאלון: ${esc(formLabel(f.slug))}</h4><p class="hint" style="margin:0">מולא ${esc(fmtMoment(f.at))}${f.files ? ', ' + plural(f.files, 'קובץ אחד מצורף', 'קבצים מצורפים') : ''}. הקבצים ותעודת הזהות שמורים באתר.</p>
-        <details class="qform"${i ? '' : ' open'}><summary>התשובות</summary>${rows}</details>
-        ${f.no ? `<div class="actions"><a class="btn" href="${esc(entryUrl(f.no))}" target="_blank" rel="noopener noreferrer">${icon('clip', 'sm')}הקבצים והשאלון המלא באתר</a></div>` : ''}</div>`;
+      return `<div class="card"><h4>השאלון: ${esc(formLabel(f.slug))}</h4><p class="hint" style="margin:0">מולא ${esc(fmtMoment(f.at))}${f.files ? ', ' + plural(f.files, 'קובץ אחד מצורף', 'קבצים מצורפים') : ''}. הקבצים ותעודת הזהות ייטענו בסנכרון הבא.</p>
+        <details class="qform"${i ? '' : ' open'}><summary>התשובות</summary>${rows}</details></div>`;
     })
     .join('');
 }
