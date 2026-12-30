@@ -26,7 +26,7 @@ function cgf_api_user(){
 function cgf_sess_table(){ global $wpdb; return $wpdb->prefix.'cgf_sessions'; }
 function cgf_2fa_ok($u){ global $wpdb; if((string)get_option('cgf_2fa','1')==='0') return true; $T=cgf_sess_table();
 	$r=$wpdb->get_row($wpdb->prepare("SELECT * FROM $T WHERE sid=%s AND uid=%s AND at>%s",$u['sid'],$u['uid'],gmdate('Y-m-d H:i:s',time()-30*DAY_IN_SECONDS)));
-	if($r&&!$r->db&&cgf_2fa_db($u)) $wpdb->update($T,['db'=>1],['sid'=>$u['sid']]); return (bool)$r; }
+	if($r&&!$r->db&&(string)get_option('session_key','')!==''){ if(!cgf_2fa_db($u)) cgf_api_out(['error'=>'מסד הנתונים לא ענה. כדאי לנסות שוב בעוד רגע'],503); $wpdb->update($T,['db'=>1],['sid'=>$u['sid']]); } return (bool)$r; }
 /* מודיע גם למסד הנתונים שהכניסה אושרה, כדי שגם הוא יסרב לכניסה עם סיסמה בלבד */
 function cgf_2fa_db($u){ $k=(string)get_option('session_key',''); $s=get_option('rmif_settings'); if($k===''||!is_array($s)||empty($s['url'])) return false;
 	$r=wp_remote_post(rtrim($s['url'],'/').'/rest/v1/rpc/session_ok',['timeout'=>8,'headers'=>['apikey'=>$s['anon'],'Authorization'=>'Bearer '.$s['anon'],'Content-Type'=>'application/json'],'body'=>wp_json_encode(['p_key'=>$k,'p_session'=>$u['sid'],'p_user'=>$u['uid']])]); return !is_wp_error($r)&&wp_remote_retrieve_response_code($r)<300; }
@@ -41,7 +41,7 @@ function cgf_2fa_check($u,$code){ global $wpdb; $k='cgf_code_'.$u['sid']; $x=get
 	$x[2]++; if($x[2]>5){ delete_transient($k); cgf_api_out(['error'=>'יותר מדי ניסיונות. צריך לבקש קוד חדש'],429); } set_transient($k,$x,max(1,$x[1]-time()));
 	if(!hash_equals($x[0],hash_hmac('sha256',preg_replace('/\D/','',(string)$code).$u['sid'],wp_salt()))) cgf_api_out(['error'=>'הקוד לא נכון'],400);
 	delete_transient($k); $wpdb->replace(cgf_sess_table(),['sid'=>$u['sid'],'uid'=>$u['uid'],'at'=>gmdate('Y-m-d H:i:s'),'db'=>cgf_2fa_db($u)?1:0]); $wpdb->query($wpdb->prepare('DELETE FROM '.cgf_sess_table().' WHERE at<%s',gmdate('Y-m-d H:i:s',time()-60*DAY_IN_SECONDS)));
-	cgf_api_out(['ok'=>true]); }
+	cgf_2fa_ok($u); cgf_api_out(['ok'=>true]); }
 function cgf_api_entry($e){ $F=cgf_forms()[$e->form]; $A=[];
 	foreach($F['steps'] as $st) foreach($st[2] as $f){ if($f[2]==='file') continue; $A[]=[$st[0],$f[1],cgf_fdate($f,cgf_show($e->data[$f[0]]??'')),$f[0]]; }
 	$L=[]; foreach(cgf_fields($e->form) as $f) $L[$f[0]]=$f[1]; $X=[];
