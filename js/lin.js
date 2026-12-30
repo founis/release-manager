@@ -149,11 +149,13 @@ const STEPS = [
 ];
 const NEXT = { form: 'מחכים לשאלון מהלקוח', poa: 'להעלות ייפוי כוח', letter: 'להכין ולהעלות מכתב', sent: 'לסמן שהמכתב נשלח', solved: 'מחכים לתשובה מהפלטפורמה' };
 const nextStep = (c) => (STEPS.find(([, , fn]) => !fn(c)) || [''])[0];
-const herTurn = (c) => !statusOf(c.id) && ['poa', 'letter', 'sent'].includes(nextStep(c));
+// Closed on his side without her: nothing for her to do, so it is only under "הכול".
+const notHers = (c) => !!c.released_on && !statusOf(c.id) && !fileOf(c.id).sent_on && !docsOf(c.id).some((d) => d.kind === 'letter');
+const herTurn = (c) => !notHers(c) && !statusOf(c.id) && ['poa', 'letter', 'sent'].includes(nextStep(c));
 
 const FILTERS = [
   ['todo', 'מחכה לי', (c) => herTurn(c) || unreadOf(c.id) > 0],
-  ['work', 'בטיפול', (c) => !statusOf(c.id)],
+  ['work', 'בטיפול', (c) => !statusOf(c.id) && !notHers(c)],
   ['closed', 'ממתין לתשלום', (c) => statusOf(c.id) === 'closed'],
   ['paid', 'שולם', (c) => statusOf(c.id) === 'paid'],
   ['all', 'הכול', () => true],
@@ -170,7 +172,7 @@ function caseRow(c) {
   return `<div class="row${on ? ' cur' : ''}" role="button" tabindex="0" data-act="open" data-id="${esc(c.id)}">
     <span class="av">${initials(c)}</span>
     <div class="main"><div class="t">${who(c)}${n ? ` <span class="unread">${n === 1 ? 'עדכון חדש' : n + ' עדכונים'}</span>` : ''}</div><div class="m">${esc(parts.join(', '))}</div>
-      <div class="chipline">${pips(c)}<span class="small">${st ? '' : esc(NEXT[nextStep(c)] || 'הכול מוכן, אפשר לסגור')}</span></div></div>
+      <div class="chipline">${pips(c)}<span class="small">${st ? '' : notHers(c) ? 'נסגר אצל שלומי' : esc(NEXT[nextStep(c)] || 'הכול מוכן, אפשר לסגור')}</span></div></div>
     <div class="end">${statusTag(st)}${+c.lin_cost > 0 ? `<div class="small">${money(c.lin_cost)}</div>` : ''}</div></div>`;
 }
 

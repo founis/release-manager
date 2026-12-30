@@ -16,12 +16,12 @@ import {
 import { products, productOf, productOptions, amounts, firstPay } from './products.js';
 import { files, fileOf, docsOf, linStatus, linPaid, invoiceNo, invoiceOf, invoiceCheck, searchWords, hasApi } from './casefile.js';
 import { LIN_STATUS, SOLVED, DOC_KINDS, FILE_ACCEPT, brandBlock } from './shared.js';
-import { income, monthIncome, marketingClients, clientDocs, incomeMonths, freshness, amountOf, isOpenDoc, hasData, missingRows, DOC_NAMES, openInvoicesByClient } from './income.js';
+import { income, monthIncome, marketingClients, clientDocs, incomeMonths, freshness, amountOf, isOpenDoc, hasData, missingRows, DOC_NAMES, openInvoicesByClient, lastMonths } from './income.js';
 import { SITE_FORMS, formUrl, formLabel, formMessage, entryUrl, allForms } from './siteforms.js';
 import { office, entriesOf, entryHtml, threadHtml, unreadAll, unreadOf } from './office.js';
 import { openDebts, debtById, paidOf, leftOf } from './debts.js';
 
-export const VERSION = '4.18.0';
+export const VERSION = '4.19.0';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -64,7 +64,7 @@ export function trackHtml(c) {
   const t = track(c);
   if (!t) return '';
   let mid;
-  if (t.done) mid = `<b>שוחרר ${fmtDay(c.released_on)}</b>`;
+  if (t.done) mid = `<b>${c.case_closed ? 'נסגר' : 'שוחרר'} ${fmtDay(c.released_on)}</b>`;
   else if (t.late) mid = `<b class="late-tx">באיחור של ${plural(-t.left, 'יום', 'ימים')}</b>`;
   else if (t.left === 0) mid = '<b>משתחרר היום</b>';
   else mid = `<b>יום ${t.elapsed} מתוך ${t.total}</b>`;
@@ -133,7 +133,7 @@ function collectWhen(c) {
 }
 
 // Every client row says how much is left to collect, out of what, so a debt cannot hide.
-// In "תיקים שטופלו" (handled) the row also says whether Lin was paid for the case.
+// In "לקוחות סגורים" (handled) the row also says whether Lin was paid for the case.
 function clientRow(c, handled, showNo) {
   const o = owed(c);
   const p = paid(c);
@@ -572,7 +572,7 @@ export function formsView(q) {
 // ---------- לקוחות ----------
 
 export function clientsView(filter, q, plat = 'all') {
-  // A client whose account came back and who owes nothing moves to "תיקים שטופלו" (its own
+  // A client whose account came back and who owes nothing moves to "לקוחות סגורים" (its own
   // tab), so this list holds only work still open: waiting for release, or money to collect.
   // "חסר מחיר" still lists handled ones too: without a price nobody knows if they paid in full.
   const won = visible().filter(isWon);
@@ -594,7 +594,7 @@ export function clientsView(filter, q, plat = 'all') {
   const filters =
     tally(
       'clients',
-      [['process', 'ממתינים לשחרור', counts.process], ['owed', 'נשאר לגבות', counts.owed, dueAny], ['all', 'בטיפול עכשיו', counts.all], ['folders', 'תיקי לקוחות', counts.folders]],
+      [['process', 'ממתינים לשחרור', counts.process], ['owed', 'נשאר לגבות', counts.owed, dueAny], ['all', 'בטיפול עכשיו', counts.all], ['folders', 'כולל סגורים', counts.folders]],
       filter
     ) +
     (counts.noprice || filter === 'noprice'
@@ -648,7 +648,7 @@ export function clientsView(filter, q, plat = 'all') {
   );
 }
 
-// ---------- תיקים שטופלו ----------
+// ---------- לקוחות סגורים ----------
 
 // The account came back and nothing is owed. One section per month of release, newest first.
 export function handledView(q) {
@@ -672,9 +672,9 @@ export function handledView(q) {
           )
         )
         .join('')
-    : `<div class="sec list empty"><b>עוד אין תיקים שטופלו</b>לקוח עובר לכאן כשהחשבון שלו שוחרר והכול שולם.</div>`;
+    : `<div class="sec list empty"><b>עוד אין לקוחות סגורים</b>לקוח עובר לכאן כשהחשבון שלו שוחרר והכול שולם.</div>`;
   return (
-    header('תיקים שטופלו', plural(list.length, 'תיק אחד', 'תיקים') + (linOpen.length ? ', לשלם ללין ' + money(linOpen.reduce((s, c) => s + +c.lin_cost, 0)) : '')) +
+    header('לקוחות סגורים', plural(list.length, 'תיק אחד', 'תיקים') + (linOpen.length ? ', לשלם ללין ' + money(linOpen.reduce((s, c) => s + +c.lin_cost, 0)) : '')) +
     searchBox(q) +
     (q ? searchResults(q) : body)
   );
@@ -1035,15 +1035,6 @@ const initials = (name) =>
     .map((w) => w[0])
     .join('');
 
-function bizRow(c, inLabel) {
-  const bits = [c.active ? 'ממוצע ' + money(c.avg) + ' לחודש' : '', c.last ? 'חשבונית אחרונה ' + fmtDay(c.last) : ''].filter(Boolean).join(' · ');
-  const end = c.month ? `<div class="big">${money(c.month)}</div>` : `<div class="small">לא חויב ${inLabel}</div>`;
-  return `<div class="row" role="button" tabindex="0" data-act="bizclient" data-key="${esc(c.key)}">
-    <span class="av" aria-hidden="true">${esc(initials(c.name)) || icon('people', 'xs')}</span>
-    <div class="main"><div class="t">${esc(c.name)}</div><div class="m">${esc(bits)}</div></div>
-    <div class="end">${end}${c.open > 0 ? `<span class="tag amber">פתוח ${money(c.open)}</span>` : ''}</div></div>`;
-}
-
 // The account-release money of a month: the payments recorded in the app (the same count as
 // "נכנס החודש" and the money screen). The exempt business receipts in morning are the same money
 // and are often issued late or not at all, so they are not used for the total.
@@ -1127,9 +1118,9 @@ export function bizView(v, f = 'month') {
     const msg = income.error
       ? 'ההכנסות לא נטענו (' + esc(income.error) + '). הסנכרון הבא ינסה שוב.'
       : income.notReady || !configured() || income.loaded
-        ? 'החיבור למורנינג עוד לא הופעל. אחרי ההפעלה יופיעו כאן כל לקוחות השיווק וכמה הכנסת בכל חודש משני העסקים, והנתונים יתעדכנו לבד כל יום.'
+        ? 'חשבונית ירוקה עוד לא מחוברת. מחברים פעם אחת, והנתונים מתעדכנים לבד.'
         : 'טוען את ההכנסות…';
-    return head + `<section class="sec"><div class="empty"><b>עוד אין כאן נתונים</b>${msg}</div></section>` + debtsSec();
+    return head + `<section class="sec"><div class="empty"><b>עוד אין כאן נתונים</b>${msg}</div>${incomeBar()}</section>` + debtsSec();
   }
   const docs = income.docs;
   const s = allIncome(m);
@@ -1141,24 +1132,72 @@ export function bizView(v, f = 'month') {
   const oweList = all.filter((c) => c.open > 0);
   const openSum = oweList.reduce((a, c) => a + c.open, 0);
   const pick = f === 'all' ? all : f === 'owe' ? oweList : paidList;
-  const was = (n) => `<div class="d">ב${monthName(pm)}: ${money(n)}</div>`;
+  // Against the month before. A month still running is only partly billed, so it says by how much, not good or bad.
+  const was = (n, before) => {
+    const pct = before > 0 ? Math.round(((n - before) / before) * 100) : null;
+    return `<div class="d">${pct === null ? '' : `<span class="dlt ${pct > 0 ? 'up' : pct < 0 ? 'down' : ''}" dir="ltr">${pct > 0 ? '+' : ''}${pct}%</span> `}ב${monthName(pm)}: ${money(before)}</div>`;
+  };
   const band = `<div class="band b4">
-      <div class="cell"><div class="v">${money(s.total)}</div><div class="k">הכנסתי ${inLabel}, לפני מע״מ</div>${was(p.total)}</div>
-      <div class="cell"><div class="v">${money(s.hm)}</div><div class="k">מזה שיווק</div>${was(p.hm)}</div>
-      <div class="cell"><div class="v">${money(s.rel)}</div><div class="k">מזה שחרורים</div>${was(p.rel)}</div>
-      <div class="cell"><div class="v">${paidList.length}</div><div class="k">${paidList.length === 1 ? 'לקוח שיווק חויב' : 'לקוחות שיווק חויבו'}</div>${openSum ? `<div class="d">פתוח לתשלום: ${money(openSum)}</div>` : ''}</div>
-    </div>
-    <p class="note">שיווק: לפי מורנינג, לפני מע״מ, לפי תאריך החשבונית, כולל חשבוניות שעוד לא שולמו. ${freshText()}. שחרורים: התשלומים שרשמת באפליקציה, כמו "נכנס החודש".</p>`;
+      <div class="cell"><div class="k">סה״כ הכנסות ${inLabel}</div><div class="v">${money(s.total)}</div>${was(s.total, p.total)}</div>
+      <div class="cell"><div class="k"><i class="sw hm"></i>שיווק</div><div class="v">${money(s.hm)}</div>${was(s.hm, p.hm)}</div>
+      <div class="cell"><div class="k"><i class="sw rel"></i>שחרורים</div><div class="v">${money(s.rel)}</div>${was(s.rel, p.rel)}</div>
+      <div class="cell"><div class="k">חשבוניות פתוחות</div><div class="v ${openSum ? 'late-tx' : ''}">${money(openSum)}</div><div class="d">${oweList.length ? plural(oweList.length, 'לקוח אחד', 'לקוחות') + ', כולל מע״מ' : 'הכול שולם'}</div></div>
+    </div>`;
   const empty = { month: 'אף לקוח שיווק לא חויב ' + inLabel, all: 'אין לקוחות שיווק בשנה האחרונה', owe: 'אין חשבוניות פתוחות' }[f] || '';
-  const listSec = `<section class="sec">${secHead('לקוחות השיווק', ['briefcase', 'green'])}
+  const listSec = `<section class="sec">${secHead('לקוחות השיווק')}
     ${tally('bizf', [['month', 'חויבו ' + inLabel, paidList.length], ['all', 'כל הלקוחות', all.length], ['owe', 'חשבונית פתוחה', oweList.length, oweList.length > 0]], f).replace('class="tally"', 'class="tally t3"')}
-    <div class="list mt">${pick.length ? pick.map((c) => bizRow(c, inLabel)).join('') : `<div class="empty">${empty}</div>`}</div>
-    <p class="note">כל לקוח שהייתה לו חשבונית בעסק השיווק ב־12 החודשים האחרונים. ממוצע = לחודשים שחויב בהם. לחיצה על לקוח מציגה את החשבוניות שלו.</p></section>`;
-  return `${head}${bizPicker(m, cur)}
-    <section class="sec">${secHead('כמה הכנסתי ' + inLabel, ['coin', 'green'])}${band}</section>
-    ${debtsSec()}
-    ${cols(listSec, bizMonthsTable(docs, m, cur))}`;
+    <div class="list mt">${pick.length ? bizTable(pick, m, pm, inLabel) : `<div class="empty">${empty}</div>`}</div></section>`;
+  return `${head}<div class="toolbar">${bizPicker(m, cur)}${incomeBar()}</div>
+    ${band}
+    ${bizChart(docs, m, cur)}
+    ${listSec}
+    ${cols(debtsSec(), bizMonthsTable(docs, m, cur))}
+    <p class="note">שיווק: לפי חשבונית ירוקה, לפני מע״מ, לפי תאריך החשבונית, כולל חשבוניות שעוד לא שולמו. שחרורים: התשלומים שרשמת במערכת. ממוצע: לחודשים שהלקוח חויב בהם.</p>`;
 }
+
+// When the numbers were taken, and the button that takes them now.
+function incomeBar() {
+  return `<div class="incbar"><span class="small">${freshText()}${income.fetchError ? `<br><span class="late-tx">${esc(income.fetchError)}</span>` : ''}</span><button class="btn primary" data-act="takeIncome">${icon('refresh', 'sm')}עדכון מחשבונית ירוקה</button></div>`;
+}
+
+// Twelve months, marketing and account releases one on top of the other. A tap opens the month.
+function bizChart(docs, m, cur) {
+  const ms = lastMonths(cur, 12);
+  const data = ms.map((k) => ({ k, ...allIncome(k) }));
+  const top = Math.max(1, ...data.map((d) => d.total));
+  return `<section class="sec"><div class="sec-h"><h2>12 החודשים האחרונים</h2><span class="grow"></span><span class="legend2"><i class="sw hm"></i>שיווק<i class="sw rel"></i>שחרורים</span></div>
+    <div class="card ychart">${data
+      .map(
+        (d) => `<button class="${d.k === m ? 'on' : ''}" data-act="filter" data-k="biz" data-v="${d.k}" aria-label="${monthFull(d.k)}: שיווק ${money(d.hm)}, שחרורים ${money(d.rel)}" title="שיווק ${money(d.hm)}, שחרורים ${money(d.rel)}"><em>${Math.round(d.total / 1000)}K</em><span class="col"><i class="rel" style="height:${(Math.max(0, d.rel) / top) * 100}%"></i><i class="hm" style="height:${(Math.max(0, d.hm) / top) * 100}%"></i></span><b>${esc(monthName(d.k).length > 3 ? monthName(d.k).slice(0, 3) + '׳' : monthName(d.k))}</b></button>`
+      )
+      .join('')}</div></section>`;
+}
+
+// The clients as a table on a computer, as rows on a phone.
+function bizTable(list, m, pm, inLabel) {
+  return `<div class="bt"><div class="bth"><span>לקוח</span><span>${inLabel === 'החודש' ? 'החודש' : monthName(m)}</span><span>${monthName(pm)}</span><span>ממוצע לחודש</span><span>12 חודשים</span><span>חשבונית אחרונה</span><span>פתוח</span></div>${list
+    .map(
+      (c) => `<div class="btr" role="button" tabindex="0" data-act="bizclient" data-key="${esc(c.key)}">
+      <span class="nm"><span class="av" aria-hidden="true">${esc(initials(c.name)) || icon('people', 'xs')}</span><b>${esc(c.name)}</b></span>
+      <span data-l="${inLabel}"><b>${c.month ? money(c.month) : '<i class="faint">לא חויב</i>'}</b></span>
+      <span data-l="${monthName(pm)}">${c.prev ? money(c.prev) : '<i class="faint">0</i>'}</span>
+      <span class="wide">${c.active ? money(c.avg) : ''}</span><span class="wide">${money(c.year)}</span><span class="wide">${c.last ? esc(fmtDay(c.last)) : ''}</span>
+      <span class="op">${c.open > 0 ? `<span class="tag amber">${money(c.open)}</span>` : ''}</span></div>`
+    )
+    .join('')}</div>`;
+}
+
+// Connecting morning, once. The key goes straight to his server, sealed there, and never comes back.
+export const incomeKeySheet = () => `<div class="grab"></div>
+    <div class="sheet-h"><h3>חיבור חשבונית ירוקה</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
+    <p class="hint">עושים את זה פעם אחת. אחר כך הכפתור מביא את הנתונים בלחיצה, והם גם מתעדכנים לבד כל כמה שעות.</p>
+    <ol class="howto"><li>נכנסים לחשבונית ירוקה, לעסק <b>האשטאג מדיה</b>.</li><li>אזור אישי, כלים למפתחים, מפתחות API, הוספת מפתח.</li><li>מעתיקים לכאן את המזהה ואת הסוד.</li></ol>
+    <a class="btn" href="https://app.greeninvoice.co.il/" target="_blank" rel="noopener noreferrer">פתיחת חשבונית ירוקה</a>
+    <div class="field"><label for="ik_id">מזהה המפתח (ID)</label><input id="ik_id" class="input" dir="ltr" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="ik_secret">הסוד (Secret)</label><input id="ik_secret" class="input" type="password" dir="ltr" autocomplete="new-password"></div>
+    <p class="gate-msg late-tx" id="ikMsg" role="alert"></p>
+    <button class="btn primary" style="width:100%;margin-top:14px" data-act="saveIncomeKey">חיבור ועדכון</button>
+    <p class="hint">המערכת רק קוראת חשבוניות. היא לא מוציאה, לא משנה ולא מוחקת שום דבר בחשבונית ירוקה. המפתח נשמר מוצפן בשרת שלך.</p>`;
 
 // One marketing client: their invoices, newest first.
 export function bizClientSheet(key) {
@@ -1244,6 +1283,14 @@ export function header(title, sub) {
     <div class="grow"><h1>${title}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>
     <button class="iconbtn sync ${st}" data-act="settings" aria-label="הגדרות, ${stTitle}" title="${stTitle}">${icon('gear')}</button>
   </header>`;
+}
+
+// The search on every screen. A screen that has its own keeps it; on the others a search replaces
+// the screen with the results until the box is cleared.
+export function withSearch(html, q) {
+  if (html.includes('data-input="q"')) return html;
+  const at = html.indexOf('</header>') + 9;
+  return html.slice(0, at) + searchBox(q) + (q ? searchResults(q) : html.slice(at));
 }
 
 // ---------- Case card ----------
@@ -1336,7 +1383,11 @@ export function caseSheet(c) {
       (c.blocked_on
         ? `<p class="hint" style="margin:0">נחסם ב־${fmtDay(c.blocked_on)}, ואין צפי שחרור.</p><div class="actions"><button class="btn primary" data-act="calcRelease" data-id="${c.id}">לחשב צפי שחרור (${plural(+state.cfg.blockDays, 'יום', 'ימים')} מהחסימה)</button></div>`
         : `<p class="hint" style="margin:0">אין יום חסימה ואין צפי שחרור. <button class="link" data-act="edit" data-id="${c.id}">להוסיף את יום החסימה</button></p>`)
-    }${!c.released_on ? `<div class="actions"><button class="btn" data-act="released" data-id="${c.id}">${icon('check', 'sm')}החשבון שוחרר</button></div>` : ''}</div>`;
+    }${
+      !c.released_on
+        ? `<div class="actions"><button class="btn" data-act="released" data-id="${c.id}">${icon('check', 'sm')}החשבון שוחרר</button><button class="btn" data-act="closeCase" data-id="${c.id}">${icon('folderCheck', 'sm')}סגירת התיק</button></div><p class="hint" style="margin:8px 0 0">"סגירת התיק" מתאים גם למי שטופל בלי שחרור או לא דרך לין.</p>`
+        : `<div class="actions"><button class="btn ghost" data-act="reopenCase" data-id="${c.id}">החזרה לטיפול</button></div>`
+    }</div>`;
   }
 
   const kv = [
@@ -1349,7 +1400,7 @@ export function caseSheet(c) {
     [c.stage === 'quoted' ? 'הצעת מחיר' : 'מחיר', !isWon(c) && c.amount ? money(c.amount) : ''],
     ['נחסם', c.blocked_on ? fmtDay(c.blocked_on) : ''],
     ['צפי שחרור', c.release ? fmtDay(c.release) + (c.released_on ? '' : ' (' + relDay(c.release) + ')') : ''],
-    ['שוחרר', c.released_on ? fmtDay(c.released_on) : ''],
+    [c.case_closed ? 'התיק נסגר' : 'שוחרר', c.released_on ? fmtDay(c.released_on) : ''],
   ]
     .filter(([, v]) => v)
     .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`)
@@ -1374,12 +1425,12 @@ export function caseSheet(c) {
   return `<div class="grab"></div>
     <div class="sheet-h">${avatar(c)}<h3>${who(c)}</h3><button class="iconbtn" data-act="edit" data-id="${c.id}" aria-label="עריכת פרטים">${icon('edit')}</button><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>
     <div><span class="tag ${isWon(c) ? 'green' : c.stage === 'lost' ? '' : 'blue'}">${isWon(c) ? 'לקוח' : 'פנייה: ' + (inForms(c) ? FORM_LABEL : STAGES[c.stage])}</span> ${caseNo(c) ? `<span class="tag">פנייה מס׳ ${caseNo(c)}</span> ` : ''}${c.stage === 'new' ? timerChip(c) : ''}</div>
-    ${formNote}${hero}${contact}${personCard(c)}${flow}
+    <div class="casecols"><div>${formNote}${hero}${contact}${flow}${updatesCard(c)}
     ${kv ? `<div class="card"><h4>פרטים</h4><dl class="kv">${kv}</dl>${!c.problem || !c.source ? `<button class="btn ghost" style="margin-top:10px;width:100%" data-act="edit" data-id="${c.id}">להשלים פרטים חסרים</button>` : ''}</div>` : `<div class="card"><button class="btn" style="width:100%" data-act="edit" data-id="${c.id}">להוסיף פרטים</button></div>`}
-    ${updatesCard(c)}${formsCard(c)}${acctCard(c)}${isWon(c) ? linCard(c) : ''}${docsCard(c)}
     ${pays}
     <div class="card"><h4>הערות</h4><textarea class="input" data-note="${c.id}" placeholder="מה סיכמתם, מה חסר, כל דבר שחשוב לזכור">${esc(c.notes)}</textarea></div>
-    <div class="card"><h4>מה קרה עד עכשיו</h4><ul class="timeline">${log}</ul></div>
+    ${personCard(c)}<div class="card"><h4>מה קרה עד עכשיו</h4><ul class="timeline">${log}</ul></div></div>
+    <div>${formsCard(c)}${docsCard(c)}${acctCard(c)}${isWon(c) ? linCard(c) : ''}</div></div>
     <div class="actions">${undo}<button class="btn danger ghost" data-act="delete" data-id="${c.id}">מחיקת ${isWon(c) ? 'הלקוח' : 'הפנייה'}</button></div>`;
 }
 

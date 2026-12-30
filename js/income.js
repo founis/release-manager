@@ -8,7 +8,47 @@ import { prevMonth, nextMonth, monthRange } from './model.js';
 import { CLOUD_URL } from './backend.js';
 
 export const BIZ = { hm: 'שיווק', sf: 'שחרור חשבונות' };
-export const income = { docs: [], sync: null, loaded: false, notReady: false, error: '' };
+export const income = { docs: [], sync: null, loaded: false, notReady: false, error: '', connected: false, fetchError: '' };
+// The two sources: the cloud table (years back) and what the site's server took from morning itself.
+let base = { docs: [], sync: null };
+let fresh = null; // { at, from, to, key, err, open:[ids], docs }
+let server = null;
+export const useIncomeServer = (s) => (server = s);
+
+// The server's copy of a document always wins. An invoice that morning no longer lists as open was paid.
+export function mergeIncome(b, f) {
+  if (!f || !f.at) return { docs: b.docs, sync: b.sync };
+  const by = new Map(b.docs.map((d) => [d.id, d]));
+  for (const d of f.docs || []) by.set(d.id, d);
+  const open = new Set(f.open || []);
+  const docs = [...by.values()].map((d) => (d.biz === 'hm' && +d.status === 0 && +d.opened > 0 && !open.has(d.id) ? { ...d, status: 1, opened: 0 } : d));
+  return { docs, sync: { ...(b.sync || {}), at: f.at, to: f.to, from: '', rows: 0 } };
+}
+async function loadFresh() {
+  if (!server) return;
+  try {
+    const got = await server.get(fresh && fresh.at);
+    fresh = got.same ? { ...fresh, ...got } : got;
+    income.connected = !!got.key;
+    income.fetchError = got.err || '';
+  } catch {
+    // The cloud copy still shows; the next sync asks again.
+  }
+}
+const apply = () => Object.assign(income, mergeIncome(base, fresh), { loaded: true, notReady: false, error: '' });
+// "עדכון מחשבונית ירוקה": the server reads morning now, and the screen takes the result.
+export async function refreshIncome() {
+  const r = await server.sync();
+  await loadFresh();
+  apply();
+  return r;
+}
+export async function connectIncome(id, secret) {
+  const r = await server.connect(id, secret);
+  await loadFresh();
+  apply();
+  return r;
+}
 
 let api = null;
 export const useIncomeApi = (a) => (api = a);
@@ -55,16 +95,19 @@ export function takeRows(rows) {
 
 export async function loadIncome() {
   if (!api) return;
+  await loadFresh();
   try {
     const s = await api.sync();
     const at = s && s.data && s.data.at;
     // Nothing new since the last read: keep what is here.
-    if (income.loaded && at && income.sync && income.sync.at === at) return;
+    if (income.loaded && at && base.sync && base.sync.at === at) return apply();
     const got = takeRows(await api.all());
     // The sync row asked on its own counts even if a short read left it out of the pages.
     const sync = got.sync || (s && s.data ? { ...s.data, at: at || s.updated_at } : null);
-    Object.assign(income, { docs: got.docs, sync, loaded: true, notReady: false, error: '' });
+    base = { docs: got.docs, sync };
+    apply();
   } catch (e) {
+    if (fresh && fresh.at) return apply();
     Object.assign(income, { loaded: false, notReady: !!e.notReady, error: e.notReady ? '' : e.message || 'לא נטען' });
   }
 }

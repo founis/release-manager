@@ -24,6 +24,11 @@ export function realOffice(getToken) {
     updates: async () => (await call('updates')).json(),
     send: async (u) => (await call('updates', u)).json(),
     seen: async (case_id) => (await call('seen', { case_id })).json(),
+    income: {
+      get: async (since) => (await call('income' + (since ? '?since=' + encodeURIComponent(since) : ''))).json(),
+      sync: async () => (await call('income-sync', { go: 1 })).json(),
+      connect: async (id, secret) => (await call('income-key', { id, secret })).json(),
+    },
   };
 }
 

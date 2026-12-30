@@ -4,7 +4,7 @@ import { state, load, loadDemo, onChange, commit, remove, byId, visible, setCfg,
 import { cloud, configured, pull, connect, connectLink, readConnectCode, signIn, signOut, headers, onPulled, secondStep } from './cloud.js';
 import { knownHere, remember, status as codeStatus, askCode } from './verify.js';
 import * as F from './casefile.js';
-import { useIncomeApi, realIncomeApi, loadIncome } from './income.js';
+import { useIncomeApi, useIncomeServer, realIncomeApi, loadIncome, refreshIncome, connectIncome, income } from './income.js';
 import { realApi, demoApi, checkFile } from './shared.js';
 import * as M from './model.js';
 import * as V from './views.js';
@@ -32,14 +32,18 @@ const TABS = [
   ['forms', 'טפסים', 'form'],
   ['clients', 'לקוחות', 'people'],
   // Clients whose account came back and who owe nothing move here, out of the working list.
-  ['handled', 'תיקים שטופלו', 'folderCheck', 'טופלו'],
+  ['handled', 'לקוחות סגורים', 'folderCheck', 'סגורים'],
   ['money', 'כסף', 'coin'],
   ['numbers', 'מספרים', 'chart'],
   // His income from all his businesses, from morning, and the marketing clients behind it.
   ['biz', 'שיווק', 'briefcase'],
 ];
 
+// The search is on every screen, at the top.
 function viewHtml() {
+  return V.withSearch(screenHtml(), ui.q);
+}
+function screenHtml() {
   switch (ui.tab) {
     case 'leads': return V.leadsView(ui.leads, ui.q, ui.plat);
     case 'forms': return V.formsView(ui.q);
@@ -159,6 +163,12 @@ function renderView() {
   renderNav();
 }
 
+// Who is signed in and whether everything is saved. Computer only.
+function navFoot() {
+  const st = !configured() ? 'off' : cloud.status;
+  return `<button class="navfoot" data-act="settings"><i class="${st}"></i><span><b>${esc(currentSession()?.email || 'הדגמה')}</b><small>${{ off: 'לא מחובר', ok: 'הכול שמור ומסונכרן', err: 'הסנכרון נכשל', login: 'צריך להתחבר' }[st] || 'מסנכרן…'}</small></span>${icon('gear', 'sm')}</button>`;
+}
+
 function renderNav() {
   const waiting = visible().filter((c) => c.stage === 'new').length;
   const forms = V.formsCount();
@@ -168,10 +178,10 @@ function renderNav() {
   // The name block shows only on a computer, where the tabs become a side column.
   $('#nav').innerHTML = `<div class="brand"><img class="mark" src="logo.png" alt=""><span><b>CyberGuard</b><small>${state.cfg.demo ? 'נתוני הדגמה' : 'מנהל השחרורים'}</small></span></div><div class="nav-in">${TABS.map(
     ([k, l, ic, short], i) =>
-      `<button class="${ui.tab === k ? 'on' : ''}${i > 3 ? ' more' : ''}" data-act="tab" data-tab="${k}" aria-label="${l}"${ui.tab === k ? ' aria-current="page"' : ''}>${
+      `${i === 0 ? '<p class="navh">עבודה שוטפת</p>' : i === 5 ? '<p class="navh">כספים וניתוח</p>' : ''}<button class="${ui.tab === k ? 'on' : ''}${i > 3 ? ' more' : ''}" data-act="tab" data-tab="${k}" aria-label="${l}"${ui.tab === k ? ' aria-current="page"' : ''}>${
         dots[k] ? `<span class="dot${k !== 'leads' ? ' blue' : ''}">${dots[k]}</span>` : ''
       }${icon(ic)}${short ? `<span class="lf">${l}</span><span class="ls">${short}</span>` : `<span>${l}</span>`}</button>`
-  ).join('')}<button class="morebtn${extra ? ' on' : ''}" data-act="more">${icon('more')}<span>עוד</span></button></div>`;
+  ).join('')}<button class="morebtn${extra ? ' on' : ''}" data-act="more">${icon('more')}<span>עוד</span></button></div>${navFoot()}`;
   if (navigator.setAppBadge) {
     const n = V.urgentCount();
     (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
@@ -201,6 +211,7 @@ function sheetHtml() {
     case 'invoice': return V.invoiceSheet(d.number);
     case 'bizclient': return V.bizClientSheet(d.key);
     case 'debt': return V.debtSheet(d);
+    case 'incomekey': return V.incomeKeySheet();
     case 'more': return `<div class="grab"></div><div class="sheet-h"><h3>עוד</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div><div class="moregrid">${TABS.slice(4)
       .map(([k, l, ic]) => `<button data-act="tab" data-tab="${k}">${icon(ic)}<span>${l}</span></button>`)
       .join('')}<button data-act="settings">${icon('gear')}<span>הגדרות</span></button></div>`;
@@ -236,6 +247,7 @@ function openSheet(kind, id = null, draft = {}) {
   renderSheet();
   $('#sheet').scrollTop = 0;
   $('#sheet').classList.add('open');
+  $('#sheet').classList.toggle('wide', kind === 'case');
   $('#sheetBack').classList.add('open');
   $('#sheet').setAttribute('aria-hidden', 'false');
 }
@@ -538,6 +550,41 @@ const actions = {
   entryRetry(el) {
     office.full.delete(+el.dataset.n);
     renderSheet();
+  },
+  // Takes the invoices from morning now. The first time it asks for the key.
+  async takeIncome(el) {
+    if (state.cfg.demo) return toast('בהדגמה אין חיבור לחשבונית ירוקה');
+    if (!income.connected) return openSheet('incomekey');
+    if (el.classList.contains('busy')) return;
+    el.classList.add('busy');
+    el.disabled = true;
+    try {
+      const r = await refreshIncome();
+      toast('עודכן מחשבונית ירוקה, ' + r.count + ' מסמכים נבדקו');
+    } catch (e) {
+      toast(e.message);
+    }
+    refresh();
+  },
+  incomeKey: () => openSheet('incomekey'),
+  async saveIncomeKey(el) {
+    const id = $('#ik_id').value.trim();
+    const secret = $('#ik_secret').value.trim();
+    const msg = $('#ikMsg');
+    if (!id || !secret) return (msg.textContent = 'צריך להדביק גם את המזהה וגם את הסוד');
+    msg.textContent = '';
+    el.disabled = true;
+    el.textContent = 'מתחבר ומביא נתונים…';
+    try {
+      const r = await connectIncome(id, secret);
+      closeSheet();
+      refresh();
+      toast('חשבונית ירוקה מחוברת, ' + r.count + ' מסמכים הגיעו');
+    } catch (e) {
+      msg.textContent = e.message;
+      el.disabled = false;
+      el.textContent = 'חיבור ועדכון';
+    }
   },
   qfile: (el) => openFile(+el.dataset.e, +el.dataset.n, toast),
   copyEntry(el) {
@@ -881,11 +928,34 @@ const actions = {
     M.addLog(c, 'נמחק תשלום של ' + money(p.amount));
     commit(c);
   },
+  // A client who is finished without a release (a verification, or handled not through Lin). Kept out of
+  // the release statistics, and leaves Lin's working list too.
+  closeCase(el) {
+    const c = byId(el.dataset.id);
+    const left = M.owed(c);
+    if (left > 0) return toast('נשאר לגבות ' + money(left) + '. קודם רושמים תשלום או משנים את המחיר', { label: 'רישום תשלום', run: () => actions.pay({ dataset: { id: c.id } }) });
+    c.released_on = today();
+    c.release_approx = true;
+    c.case_closed = true;
+    M.addLog(c, 'התיק נסגר');
+    commit(c);
+    closeSheet();
+    toast('עבר ללקוחות סגורים', { label: 'ביטול', run: () => actions.reopenCase({ dataset: { id: c.id } }) });
+  },
+  reopenCase(el) {
+    const c = byId(el.dataset.id);
+    if (c.case_closed) c.release_approx = false;
+    c.released_on = null;
+    c.case_closed = false;
+    M.addLog(c, 'הוחזר לטיפול');
+    commit(c);
+    toast('חזר לרשימת הלקוחות');
+  },
   released(el) {
     const c = byId(el.dataset.id);
     M.markReleased(c);
     commit(c);
-    toast(!M.isDone(c) ? 'סומן שוחרר' : +c.amount > 0 ? 'סומן שוחרר, עבר לתיקים שטופלו' : 'סומן שוחרר, עבר לתיקים שטופלו. חסר לו מחיר', { label: 'הודעה ללקוח', run: () => openSheet('wa', c.id) });
+    toast(!M.isDone(c) ? 'סומן שוחרר' : +c.amount > 0 ? 'סומן שוחרר, עבר ללקוחות סגורים' : 'סומן שוחרר, עבר ללקוחות סגורים. חסר לו מחיר', { label: 'הודעה ללקוח', run: () => openSheet('wa', c.id) });
   },
   edit(el) {
     const c = byId(el.dataset.id);
@@ -1399,6 +1469,7 @@ onPulled(async () => {
   refresh();
 });
 office.me = 'owner';
+if (!demo) useIncomeServer({ get: (s) => office.api.income.get(s), sync: () => office.api.income.sync(), connect: (a, b) => office.api.income.connect(a, b) });
 office.api = demo ? demoOffice('owner', state.cases) : realOffice(async () => currentSession() ? (await headers()).Authorization.slice(7) : '');
 if (demo) Promise.all([F.loadAll(), loadOffice()]).then(loadIncome).then(refresh);
 
