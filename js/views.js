@@ -22,7 +22,7 @@ import { SITE_FORMS, formUrl, formLabel, formMessage, allForms } from './sitefor
 import { office, entriesOf, entryHtml, threadHtml, unreadAll, unreadOf } from './office.js';
 import { openDebts, debtById, paidOf, leftOf } from './debts.js';
 
-export const VERSION = '4.20.0';
+export const VERSION = '4.20.1';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');

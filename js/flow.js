@@ -49,14 +49,18 @@ export function receipts(docs) {
   const byNo = new Map();
   const last = new Map(); // what a client was last billed for, for receipts that say nothing
   for (const d of docs) if (live(d) && d.what && [300, 305, 320].includes(+d.type)) byNo.set(d.biz + d.number, d);
+  const billed = new Map();
   const out = [];
   for (const d of [...docs].sort((a, b) => (a.date || '').localeCompare(b.date || ''))) {
     if (!live(d)) continue;
     const key = clientKey(d);
-    if (d.biz === 'hm' && [300, 305, 320].includes(+d.type) && kindOf(d.what)) last.set(key, d.what);
+    if (d.biz === 'hm' && [300, 305, 320].includes(+d.type) && kindOf(d.what)) {
+      last.set(key, d.what);
+      billed.set(key + ':' + Math.round(+d.ex_vat + +d.vat), d.what); // the same client and the same sum say it best
+    }
     if (![320, 400].includes(+d.type) || !d.pay) continue;
     const ref = byNo.get(d.biz + ((d.what || '').match(/\d{4,}/) || [''])[0]);
-    const what = ref ? ref.what : kindOf(d.what) ? d.what : last.get(key) || d.what || '';
+    const what = ref ? ref.what : kindOf(d.what) ? d.what : billed.get(key + ':' + Math.round(d.pay.reduce((a, p) => a + +p[2], 0))) || last.get(key) || d.what || '';
     const kind = d.biz === 'sf' ? 'rel' : kindOf(what) || 'mkt';
     const vatPart = d.biz === 'sf' ? 0 : +d.type === 400 ? 18 / 118 : +d.vat / (+d.ex_vat + +d.vat) || 0;
     d.pay.forEach(([day, way, sum], i) => {
