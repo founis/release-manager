@@ -13,7 +13,7 @@ import { office, loadOffice, realOffice, demoOffice, entriesOf, entryHtml, entry
 
 const demo = new URLSearchParams(location.search).has('demo');
 const data = { cases: [], files: new Map(), invoices: new Map(), docs: new Map(), loaded: false, error: '' };
-const ui = { tab: 'cases', filter: 'todo', q: '', role: '', roleKnown: false, email: '', screen: 'loading', msg: '' };
+const ui = { tab: 'cases', filter: 'work', q: '', role: '', roleKnown: false, email: '', screen: 'loading', msg: '' };
 // Him, looking at her screen: only once the server said who this login is, so Lin never gets his menu.
 const isOwner = () => !demo && ui.roleKnown && ui.role !== 'lin';
 let sheet = null; // { kind, id, draft }
@@ -148,7 +148,8 @@ const STEPS = [
   ['solved', 'נפתר', (c) => fileOf(c.id).solved === 'yes'],
 ];
 const NEXT = { form: 'מחכים לשאלון מהלקוח', poa: 'להעלות ייפוי כוח', letter: 'להכין ולהעלות מכתב', sent: 'לסמן שהמכתב נשלח', solved: 'מחכים לתשובה מהפלטפורמה' };
-const nextStep = (c) => (STEPS.find(([, , fn]) => !fn(c)) || [''])[0];
+// Once the letter went out, what came before it no longer holds the case back.
+const nextStep = (c) => (fileOf(c.id).sent_on ? (fileOf(c.id).solved === 'yes' ? '' : 'solved') : (STEPS.find(([, , fn]) => !fn(c)) || [''])[0]);
 // Closed on his side without her: nothing for her to do, so it is only under "הכול".
 const notHers = (c) => !!c.released_on && !statusOf(c.id) && !fileOf(c.id).sent_on && !docsOf(c.id).some((d) => d.kind === 'letter');
 const herTurn = (c) => !notHers(c) && !statusOf(c.id) && ['poa', 'letter', 'sent'].includes(nextStep(c));
