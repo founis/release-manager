@@ -2,6 +2,7 @@
 import { $, $$, esc, today, nowIso, normPhone, waNumber, telHref, money, fmtMoment, fmtDay, dayOf, addDays } from './util.js';
 import { state, load, loadDemo, onChange, commit, remove, byId, visible, setCfg, setProducts, backupJson, importJson, refresh, currentSession } from './store.js';
 import { cloud, configured, pull, connect, connectLink, readConnectCode, signIn, signOut, headers, onPulled, secondStep } from './cloud.js';
+import { CLOUD_URL } from './backend.js';
 import { knownHere, remember, status as codeStatus, askCode } from './verify.js';
 import * as F from './casefile.js';
 import { useIncomeApi, useIncomeServer, realIncomeApi, loadIncome, refreshIncome, connectIncome, income } from './income.js';
@@ -41,6 +42,7 @@ const TABS = [
 ];
 
 // A phone shows these and "עוד"; a computer shows all.
+let linMade = null; // Lin's new password, only while its sheet is open
 const PHONE = ['today', 'leads', 'forms', 'clients', 'flow'];
 
 // The search is on every screen, at the top.
@@ -225,6 +227,7 @@ function sheetHtml() {
     case 'bizclient': return V.bizClientSheet(d.key);
     case 'debt': return V.debtSheet(d);
     case 'incomekey': return V.incomeKeySheet();
+    case 'linlogin': return V.linLoginSheet(linMade);
     case 'more': return `<div class="grab"></div><div class="sheet-h"><h3>עוד</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div><div class="moregrid">${TABS.filter(([k]) => !PHONE.includes(k))
       .map(([k, l, ic]) => `<button data-act="tab" data-tab="${k}">${icon(ic)}<span>${l}</span></button>`)
       .join('')}<button data-act="settings">${icon('gear')}<span>הגדרות</span></button></div>`;
@@ -1188,6 +1191,29 @@ const actions = {
 
   async syncNow() {
     toast((await pull()) ? 'מסונכרן' : 'הסנכרון נכשל: ' + (cloud.error || 'אין חיבור'));
+    renderSheet();
+  },
+  linLogin() {
+    linMade = null;
+    openSheet('linlogin');
+  },
+  async makeLinPassword(el) {
+    if (state.cfg.demo) {
+      linMade = { mail: 'lin@example.com', pw: 'demo-demo-demo' };
+      return renderSheet();
+    }
+    el.disabled = true;
+    // Letters and digits that cannot be mistaken for one another, in groups that are easy to type.
+    const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+    const pw = Array.from({ length: 4 }, () => Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => abc[n % abc.length]).join('')).join('-');
+    try {
+      const res = await fetch(CLOUD_URL + '/rest/v1/rpc/set_lin_password', { method: 'POST', headers: await headers(), body: JSON.stringify({ p: pw }) });
+      if (!res.ok) throw new Error('הסיסמה לא נשמרה (' + res.status + '). הסיסמה הקודמת עדיין עובדת.');
+      linMade = { mail: await res.json(), pw };
+    } catch (e) {
+      el.disabled = false;
+      return toast(e.message);
+    }
     renderSheet();
   },
   linScreen() {

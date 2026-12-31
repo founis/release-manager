@@ -22,7 +22,7 @@ import { SITE_FORMS, formUrl, formLabel, formMessage, allForms } from './sitefor
 import { office, entriesOf, entryHtml, threadHtml, unreadAll, unreadOf } from './office.js';
 import { openDebts, debtById, paidOf, leftOf } from './debts.js';
 
-export const VERSION = '4.21.0';
+export const VERSION = '4.22.0';
 const PAY_WAYS = ['ביט', 'העברה', 'מזומן', 'אשראי', 'פייבוקס'];
 
 const who = (c) => esc(c.name || fmtPhone(c.phone) || 'ללא שם');
@@ -1224,6 +1224,19 @@ export const incomeKeySheet = () => `<div class="grab"></div>
     <button class="btn primary" style="width:100%;margin-top:14px" data-act="saveIncomeKey">חיבור ועדכון</button>
     <p class="hint">המערכת רק קוראת חשבוניות. היא לא מוציאה, לא משנה ולא מוחקת שום דבר בחשבונית ירוקה. המפתח נשמר מוצפן בשרת שלך.</p>`;
 
+// Lin's way in. The password is made on this screen, shown once, and kept nowhere here.
+export function linLoginSheet(made) {
+  const url = new URL('lin.html', location.href).href.split('?')[0];
+  const head = `<div class="grab"></div><div class="sheet-h"><h3>הכניסה של לין</h3><button class="iconbtn" data-act="close" aria-label="סגירה">${icon('close')}</button></div>`;
+  if (!made)
+    return `${head}<p class="hint">שם המשתמש של לין הוא המייל שלה. הלחיצה יוצרת לה סיסמה חדשה, והסיסמה הקודמת מפסיקה לעבוד.</p>
+    <button class="btn primary" style="width:100%;margin-top:14px" data-act="makeLinPassword">יצירת סיסמה ללין</button>`;
+  const text = `היי לין, זו הכניסה שלך למערכת:\n${url}\nשם משתמש: ${made.mail}\nסיסמה: ${made.pw}\nאחרי הסיסמה יגיע קוד למייל שלך. כדאי להחליף סיסמה אחרי הכניסה הראשונה.`;
+  return `${head}<dl class="kv" style="margin-top:6px"><dt>כתובת</dt><dd dir="ltr">${esc(url)}</dd><dt>שם משתמש</dt><dd dir="ltr">${esc(made.mail)}</dd><dt>סיסמה</dt><dd dir="ltr"><b>${esc(made.pw)}</b></dd></dl>
+    <div class="actions" style="margin-top:14px"><a class="btn primary" href="https://wa.me/?text=${encodeURIComponent(text)}" target="_blank" rel="noopener noreferrer">${icon('wa', 'sm')}שליחה בוואטסאפ</a><button class="btn" data-act="copy" data-v="${esc(text)}">העתקה</button></div>
+    <p class="hint">הסיסמה מוצגת רק עכשיו. אם היא הלכה לאיבוד, יוצרים חדשה מאותו מקום.</p>`;
+}
+
 // One marketing client: their invoices, newest first.
 export function bizClientSheet(key) {
   const docs = clientDocs(income.docs, key);
@@ -2102,7 +2115,7 @@ export function settingsSheet(d) {
     </div>
     ${configured() && s
       ? `<div class="card"><h4>המסך של לין</h4><p class="hint" style="margin-top:0">רואים את התיקים בדיוק כמו שלין רואה אותם. בפעם הראשונה בכל מכשיר נכנסים שם עם האימייל והסיסמה שלך.</p>
-      <div class="actions"><button class="btn" data-act="linScreen">פתיחת המסך של לין</button></div></div>`
+      <div class="actions"><button class="btn" data-act="linLogin">${icon('people', 'sm')}שם משתמש וסיסמה ללין</button><button class="btn" data-act="linScreen">פתיחת המסך של לין</button></div></div>`
       : ''}
     <div class="card"><h4>זמנים</h4>
       <div class="field" style="margin-top:0"><label for="s_alert">אחרי כמה דקות בלי מענה פנייה נצבעת באדום</label><input id="s_alert" class="input" type="number" inputmode="numeric" data-cfg="alertMin" value="${state.cfg.alertMin}"></div>
